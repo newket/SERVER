@@ -78,7 +78,7 @@ class NotificationManager(
                                         title = newNotification.title,
                                         body = newNotification.content,
                                         ticketId = ticket.id.toString(),
-                                        notificationId = notification.id.toString()
+                                        notificationId = newNotification.id.toString()
                                     )
                                 )
                             }
@@ -111,7 +111,7 @@ class NotificationManager(
                                         title = newNotification.title,
                                         body = newNotification.content,
                                         ticketId = ticket.id.toString(),
-                                        notificationId = notification.id.toString()
+                                        notificationId = newNotification.id.toString()
                                     )
                                 )
                             }
