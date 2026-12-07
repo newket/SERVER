@@ -10,6 +10,7 @@ import com.newket.infra.jpa.ticket_artist.entity.TicketArtist
 import com.newket.scheduler.event.FcmNotificationEvent
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Component
+import org.springframework.transaction.annotation.Transactional
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -53,6 +54,7 @@ class NotificationManager(
         }
     }
 
+    @Transactional
     fun sendTicketOpenBefore1hour() {
         val date = LocalDate.now()
         val time = LocalTime.now()
@@ -85,6 +87,7 @@ class NotificationManager(
             }
     }
 
+    @Transactional
     fun sendTicketOpenBeforeDay() {
         val date = LocalDate.now()
         val time = LocalTime.now()
