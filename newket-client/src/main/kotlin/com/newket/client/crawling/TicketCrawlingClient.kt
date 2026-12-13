@@ -104,6 +104,10 @@ class TicketCrawlingClient {
         val response = Jsoup.connect(url).headers(headers).get()
         val title = response.select("h1").firstOrNull()?.text()?.takeIf { it.isNotBlank() } ?: ""
         val place = response.select(".lc_2").getOrNull(2)?.text() ?: ""
+        val period = response.select("dd[aria-labelledby=dates-label]")
+            .firstOrNull()
+            ?.text()
+            ?: ""
         val price = response
             .select("section")
             .firstOrNull {
@@ -144,7 +148,7 @@ class TicketCrawlingClient {
             ?.text()
             ?.takeIf { it.isNotBlank() }
             ?: ""
-        return "공연명: $title 장소: $place 공연 시간: $eventSchedule 가격: $price $info $casting"
+        return "공연명: $title 장소: $place 공연 시간: $eventSchedule $period 가격: $price $info $casting"
     }
 
     private fun fetchYes24TicketInfo(url: String): CreateTicketRequest {
