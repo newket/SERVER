@@ -175,12 +175,22 @@ $placeList
                 )
             } ?: emptyList()
 
-            val schedules = node["ticketEventSchedule"]?.map {
-                CreateTicketRequest.TicketEventSchedule(
-                    day = LocalDate.parse(it["day"].asText()),
-                    time = LocalTime.parse(it["time"].asText())
-                )
-            } ?: emptyList()
+            val schedules = node["ticketEventSchedule"]
+                ?.mapNotNull {
+                    val day = it["day"]?.asText()?.takeIf { value -> value.isNotBlank() }
+                    val time = it["time"]?.asText()?.takeIf { value -> value.isNotBlank() }
+
+                    if (day == null || time == null) {
+                        null
+                    } else {
+                        runCatching {
+                            CreateTicketRequest.TicketEventSchedule(
+                                day = LocalDate.parse(day),
+                                time = LocalTime.parse(time)
+                            )
+                        }.getOrNull()
+                    }
+                } ?: emptyList()
 
             return CreateTicketRequest(
                 genre = Genre.CONCERT,
@@ -366,7 +376,7 @@ ${placeList}
                 CreateMusicalRequest.Artist(
                     artistId = artist.id,
                     name = "**${artist.name}** ${artist.subName ?: ""} ${artist.nickname ?: ""}",
-                    role= it["role"].asText()
+                    role = it["role"].asText()
                 )
             } ?: emptyList()
 
@@ -377,12 +387,22 @@ ${placeList}
                 )
             } ?: emptyList()
 
-            val schedules = node["ticketEventSchedule"]?.map {
-                CreateTicketRequest.TicketEventSchedule(
-                    day = LocalDate.parse(it["day"].asText()),
-                    time = LocalTime.parse(it["time"].asText())
-                )
-            } ?: emptyList()
+            val schedules = node["ticketEventSchedule"]
+                ?.mapNotNull {
+                    val day = it["day"]?.asText()?.takeIf { value -> value.isNotBlank() }
+                    val time = it["time"]?.asText()?.takeIf { value -> value.isNotBlank() }
+
+                    if (day == null || time == null) {
+                        null
+                    } else {
+                        runCatching {
+                            CreateTicketRequest.TicketEventSchedule(
+                                day = LocalDate.parse(day),
+                                time = LocalTime.parse(time)
+                            )
+                        }.getOrNull()
+                    }
+                } ?: emptyList()
 
             return CreateMusicalRequest(
                 genre = Genre.MUSICAL,
