@@ -7,8 +7,6 @@ import com.newket.client.crawling.CreateMusicalRequest
 import com.newket.client.crawling.CreateTicketRequest
 import com.newket.infra.jpa.ticket.constant.Genre
 import jakarta.servlet.http.HttpServletRequest
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.springframework.web.bind.annotation.*
 import org.springframework.web.multipart.MultipartFile
 
@@ -26,16 +24,14 @@ class AdminController(private val adminService: AdminService) {
 
     // 티켓 크롤링
     @PostMapping(AdminApi.V1.TICKET_FETCH)
-    suspend fun fetchTicket(@RequestBody request: TextDto): CreateTicketRequest =
-        withContext(Dispatchers.Default) {
-            adminService.fetchTicket(request.text)
-        }
+    suspend fun fetchTicket(@RequestBody request: TextDto): CreateTicketRequest {
+        return adminService.fetchTicket(request.text)
+    }
 
     @PostMapping(AdminApi.V1.TICKET_FETCH_MUSICAL)
-    suspend fun fetchMusical(@RequestBody request: TextDto): CreateMusicalRequest =
-        withContext(Dispatchers.Default) {
-            adminService.fetchMusical(request.text)
-        }
+    suspend fun fetchMusical(@RequestBody request: TextDto): CreateMusicalRequest {
+        return adminService.fetchMusical(request.text)
+    }
 
     // 새 티켓 추가
     @PostMapping(AdminApi.V1.TICKET)
