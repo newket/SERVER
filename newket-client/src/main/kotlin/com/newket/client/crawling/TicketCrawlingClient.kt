@@ -122,11 +122,11 @@ class TicketCrawlingClient {
             }
             ?.takeIf { it.isNotBlank() }
             ?: ""
-        val eventSchedule = (response.select(".flex_1")[1].text() ?: "") +
+        val eventSchedule = (response.select(".flex_1").getOrNull(1)?.text() ?: "") +
                 (response.select("h3")
                     .firstOrNull { it.text() == "운영 시간" }
                     ?.parent()
-                    ?.select("div.textStyle_bodyMultiline\\.14\\.regular")
+                    ?.select("div.typography-body-14-regular-multiline")
                     ?.firstOrNull()
                     ?.text()
                     ?: "")
