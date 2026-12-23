@@ -14,9 +14,9 @@ import java.util.regex.Pattern
 class TicketCrawlingClient {
     fun fetchTicketInfo(url: String): CreateTicketRequest {
         return when {
-            "https://m.ticket.yes24.com" in url -> fetchYes24TicketInfo(url)
-            "https://ticket.melon.com" in url -> fetchMelonTicketInfo(url)
-            "https://www.ticketlink.co.kr" in url -> fetchTicketlinkTicketInfo(url)
+            "ticket.yes24.com" in url -> fetchYes24TicketInfo(url)
+            "ticket.melon.com" in url -> fetchMelonTicketInfo(url)
+            "ticketlink.co.kr" in url -> fetchTicketlinkTicketInfo(url)
             else -> fetchNolTicketInfo(url)
         }
     }
