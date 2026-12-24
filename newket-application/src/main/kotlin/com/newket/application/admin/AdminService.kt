@@ -34,8 +34,10 @@ import com.newket.infra.mongodb.ticket_cache.entity.TicketCache
 import com.newket.infra.mongodb.ticket_cache.entity.TicketEventSchedule
 import com.newket.infra.mongodb.ticket_cache.entity.TicketSaleSchedule
 import jakarta.servlet.http.HttpServletRequest
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -88,7 +90,7 @@ class AdminService(
         adminSessionAuthService.logout(httpRequest)
     }
 
-    suspend fun fetchTicket(url: String): CreateTicketRequest = coroutineScope {
+    suspend fun fetchTicket(url: String): CreateTicketRequest = withContext(Dispatchers.IO) {
         val (ticketInfo, ticketRaw, artistList, placeList) = fetchTicketData(url)
 
         val extractedInfo = withTimeout(4 * 60 * 1000) {
@@ -107,7 +109,7 @@ class AdminService(
         )
     }
 
-    suspend fun fetchMusical(url: String): CreateMusicalRequest = coroutineScope {
+    suspend fun fetchMusical(url: String): CreateMusicalRequest = withContext(Dispatchers.IO) {
         val (ticketInfo, ticketRaw, artistList, placeList) = fetchTicketData(url)
 
         val extractedInfo = withTimeout(4 * 60 * 1000) {
