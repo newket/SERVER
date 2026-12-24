@@ -14,18 +14,18 @@ import java.util.regex.Pattern
 class TicketCrawlingClient {
     fun fetchTicketInfo(url: String): CreateTicketRequest {
         return when {
-            "ticket.yes24.com" in url -> fetchYes24TicketInfo(url)
-            "ticket.melon.com" in url -> fetchMelonTicketInfo(url)
-            "ticketlink.co.kr" in url -> fetchTicketlinkTicketInfo(url)
+            url.contains("ticket.yes24.com", ignoreCase = true) -> fetchYes24TicketInfo(url)
+            url.contains("ticket.melon.com", ignoreCase = true) -> fetchMelonTicketInfo(url)
+            url.contains("ticketlink.co.kr", ignoreCase = true) -> fetchTicketlinkTicketInfo(url)
             else -> fetchNolTicketInfo(url)
         }
     }
 
     fun fetchTicketRaw(url: String): String {
         return when {
-            "yes24" in url -> fetchYes24TicketRaw(url)
-            "melon" in url -> fetchMelonTicketRaw(url)
-            "ticketlink" in url -> fetchTicketlinkTicketRaw(url)
+            url.contains("yes24", ignoreCase = true) -> fetchYes24TicketRaw(url)
+            url.contains("melon", ignoreCase = true) -> fetchMelonTicketRaw(url)
+            url.contains("ticketlink", ignoreCase = true) -> fetchTicketlinkTicketRaw(url)
             else -> fetchNolTicketRaw(url)
         }
     }
