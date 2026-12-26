@@ -2,7 +2,6 @@ package com.newket.api.controller.admin
 
 import com.newket.application.admin.AdminService
 import com.newket.application.admin.dto.*
-import com.newket.client.crawling.CrawlArtistRequest
 import com.newket.client.crawling.CreateMusicalRequest
 import com.newket.client.crawling.CreateTicketRequest
 import com.newket.infra.jpa.ticket.constant.Genre
@@ -109,7 +108,7 @@ class AdminController(private val adminService: AdminService) {
     }
 
     @PostMapping(AdminApi.V1.ARTIST_CRAWLING)
-    fun crawlingArtist(@RequestParam query: String): CrawlArtistRequest {
+    fun crawlingArtist(@RequestParam query: String): CrawlArtistResponse {
         return adminService.crawlingArtist(query)
     }
 

@@ -38,6 +38,7 @@ import kotlinx.coroutines.*
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.multipart.MultipartFile
+import java.io.IOException
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -695,10 +696,97 @@ class AdminService(
         }
     }
 
-    fun crawlingArtist(query: String): CrawlArtistRequest {
-        val artist = artistCrawlingClient.profileCrawling(query)
-        return artist
+    fun crawlingArtist(query: String): CrawlArtistResponse {
+        val (profiles, members) = artistCrawlingClient.crawling(query)
+        val group = profiles.firstOrNull()?.takeIf { members.isNotEmpty() }?.let { matchGroup(it, members) }
+
+        return CrawlArtistResponse(profiles = profiles, group = group)
     }
+
+    private fun matchGroup(profile: CrawlArtistRequest, members: List<CrawlGroupMember>): CrawlArtistResponse.Group {
+        val artists = artistReader.findAll()
+        val groupMembers = artistReader.findAllGroups()
+        val groupIds = groupMembers.map { it.groupId }.toSet()
+        val group = matchArtist(
+            crawled = ArtistTableDto(
+                artistId = 0,
+                name = profile.name,
+                subName = profile.subName.ifBlank { null },
+                nickname = profile.nickname.ifBlank { null },
+                imageUrl = profile.imageUrl.ifBlank { null }
+            ),
+            artists = artists
+        ) { it.id in groupIds }
+
+        val memberIds = groupMembers.filter { it.groupId == group.matched?.artistId }.map { it.memberId }.toSet()
+        val groupNames =
+            (listOf(profile.name) + profile.subName.split(",")).map { it.trim() }.filter { it.isNotBlank() }
+        val groupNamePattern =
+            Regex(
+                """(?<![\p{L}\p{N}])(${groupNames.joinToString("|") { Regex.escape(it) }})(?![\p{L}\p{N}])""",
+                RegexOption.IGNORE_CASE
+            )
+        val matchMember = { member: CrawlGroupMember ->
+            matchArtist(
+                crawled = ArtistTableDto(
+                    artistId = 0,
+                    name = member.name,
+                    subName = member.subName.ifBlank { null },
+                    nickname = "${profile.name} ${profile.subName}".trim(),
+                    imageUrl = member.imageUrl.ifBlank { null }
+                ),
+                artists = artists
+            ) { it.id in memberIds || groupNamePattern.containsMatchIn(it.nickname ?: "") }
+        }
+
+        var crawlable = true
+        return CrawlArtistResponse.Group(
+            artist = group,
+            members = members.map { member ->
+                val matchedMember = matchMember(member)
+                if (matchedMember.matched != null || !crawlable) return@map matchedMember
+
+                try {
+                    matchMember(artistCrawlingClient.memberCrawling(member))
+                } catch (_: IOException) {
+                    crawlable = false
+                    matchedMember
+                }
+            }
+        )
+    }
+
+    private fun matchArtist(
+        crawled: ArtistTableDto,
+        artists: List<com.newket.infra.jpa.artist.entity.Artist>,
+        isSameArtist: (com.newket.infra.jpa.artist.entity.Artist) -> Boolean
+    ): CrawlArtistResponse.GroupArtist {
+        val toNames = { name: String, subName: String? ->
+            "$name,${subName ?: ""}".split(",", "/", "(", ")")
+                .map { value -> value.filter { it.isLetterOrDigit() }.lowercase() }
+                .filter { it.isNotBlank() }
+        }
+        val toImageFile = { imageUrl: String? -> imageUrl?.substringAfterLast("%2F")?.substringAfterLast("/") }
+        val crawledNames = toNames(crawled.name, crawled.subName).toSet()
+        val sameNameArtists =
+            artists.filter { artist -> toNames(artist.name, artist.subName).any { it in crawledNames } }
+        val matched = sameNameArtists.find(isSameArtist)
+            ?: sameNameArtists.find { crawled.imageUrl != null && toImageFile(it.imageUrl) == toImageFile(crawled.imageUrl) }
+
+        return CrawlArtistResponse.GroupArtist(
+            crawled = crawled,
+            matched = matched?.let { toArtistTableDto(it) },
+            candidates = if (matched == null) sameNameArtists.map { toArtistTableDto(it) } else emptyList()
+        )
+    }
+
+    private fun toArtistTableDto(artist: com.newket.infra.jpa.artist.entity.Artist) = ArtistTableDto(
+        artistId = artist.id,
+        name = artist.name,
+        subName = artist.subName,
+        nickname = artist.nickname,
+        imageUrl = artist.imageUrl
+    )
 
     fun getAllGroups(): List<GroupTableDto> {
         return artistReader.findAllGroups().map {
