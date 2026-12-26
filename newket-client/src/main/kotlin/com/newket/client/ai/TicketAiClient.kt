@@ -1,22 +1,32 @@
 package com.newket.client.ai
 
+import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.newket.client.ai.gemini.GeminiClient
+import com.newket.client.ai.gemini.GeminiException
 import com.newket.client.crawling.CreateMusicalRequest
 import com.newket.client.crawling.CreateTicketRequest
 import com.newket.domain.artist.ArtistReader
+import com.newket.domain.ticket.PlaceReader
+import com.newket.infra.jpa.artist.entity.Artist
 import com.newket.infra.jpa.ticket.constant.Genre
 import org.springframework.stereotype.Component
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 
 @Component
 class TicketAiClient(
     private val aiClient: GeminiClient,
-    private val artistReader: ArtistReader
+    private val artistReader: ArtistReader,
+    private val placeReader: PlaceReader
 ) {
-    fun extractInfo(info: String, artistList: String, placeList: String): CreateTicketRequest {
+    fun extractInfo(
+        info: String,
+        artistList: String,
+        placeList: String,
+        additionalInfo: String?,
+        ticketSaleUrls: List<CreateTicketRequest.TicketSaleUrl>
+    ): CreateTicketRequest {
         try {
             val prompt =
                 """
@@ -42,6 +52,7 @@ class TicketAiClient(
 artistId와 name을 그대로 사용하세요.
 
 - 반드시 제공된 artistList 안에서만 선택하세요.
+- 공연명에 이름이 들어 있는 아티스트도 출연자입니다.
 - 순서는 공연 공지에 등장하는 순서를 따르세요.
 - 중복은 제거하세요.
 
@@ -56,11 +67,20 @@ artistId와 name을 그대로 사용하세요.
 
 ------------------------------------
 
+$unmatchedArtistsPrompt
+
+------------------------------------
+
 ## place
 
 공연 장소를 찾아주세요.
 
-- 반드시 placeList 안에서 가장 알맞은 장소를 선택하여 그대로 작성하세요.
+- placeList에서 공연 장소와 같은 장소를 찾아 그대로 작성하세요.
+- 표기만 다른 같은 장소는 선택하고, 같은 장소가 없으면 비슷한 장소를 고르지 말고 null로 작성하세요.
+
+## noticePlace
+
+placeList와 관계없이 자료에 적힌 공연 장소 이름을 그대로 작성하세요. 적혀 있지 않으면 null로 작성하세요.
 
 ------------------------------------
 
@@ -76,15 +96,7 @@ artistId와 name을 그대로 사용하세요.
 - "오픈 회차" 날짜 범위가 별도로 명시되어 있으면 (예: 오픈 회차: 2026.9.5~2026.9.20), 그 범위만 대상으로 한다.
 - "오픈 회차"가 없으면 "공연 기간" 전체를 대상으로 한다.
 
-
-예시
-
-[
-  {
-    "day": "2026-08-20",
-    "time": "19:30"
-  }
-]
+$ticketEventPeriodsPrompt
 
 ------------------------------------
 
@@ -118,11 +130,31 @@ artistId와 name을 그대로 사용하세요.
       "name": ""
     }
   ],
+  "unmatchedArtists": [
+    {
+      "name": "",
+      "role": ""
+    }
+  ],
   "place": "",
+  "noticePlace": "",
   "ticketEventSchedule": [
     {
       "day": "2026-01-01",
       "time": "19:00"
+    }
+  ],
+  "ticketEventPeriods": [
+    {
+      "startDay": "2026-01-01",
+      "endDay": "2026-01-31",
+      "weeklyTimes": [
+        {
+          "days": ["화"],
+          "times": ["19:00"]
+        }
+      ],
+      "excludedDays": []
     }
   ],
   "price": [
@@ -151,6 +183,8 @@ placeList
 
 $placeList
 
+${additionalInfoPrompt(additionalInfo)}
+
 반드시 JSON 하나만 출력하세요.
                 """.trimIndent()
 
@@ -159,50 +193,41 @@ $placeList
             val objectMapper = ObjectMapper()
             val node = objectMapper.readTree(json)
 
-            val artists = node["artists"]?.map {
-                val artist = artistReader.findById(it["artistId"].asLong())
+            val foundArtists = findArtistsInOrder(node, info)
+            val artistOrders = foundArtists.keys.withIndex().associate { (index, artistNode) -> artistNode to index }
+
+            val artists = foundArtists.mapNotNull { (artistNode, artist) ->
+                if (artist == null) return@mapNotNull null
 
                 CreateTicketRequest.Artist(
                     artistId = artist.id,
-                    name = "**${artist.name}** ${artist.subName ?: ""} ${artist.nickname ?: ""}"
+                    name = "**${artist.name}** ${artist.subName ?: ""} ${artist.nickname ?: ""}",
+                    imageUrl = artist.imageUrl,
+                    order = artistOrders[artistNode]
                 )
-            } ?: emptyList()
+            }.distinctBy { it.artistId }
 
-            val prices = node["price"]?.map {
-                CreateTicketRequest.Price(
-                    type = it["type"].asText(),
-                    price = it["price"].asText()
-                )
-            } ?: emptyList()
+            val prices = mergePrices(node["price"], node["additionalPrice"])
 
-            val schedules = node["ticketEventSchedule"]
-                ?.mapNotNull {
-                    val day = it["day"]?.asText()?.takeIf { value -> value.isNotBlank() }
-                    val time = it["time"]?.asText()?.takeIf { value -> value.isNotBlank() }
-
-                    if (day == null || time == null) {
-                        null
-                    } else {
-                        runCatching {
-                            CreateTicketRequest.TicketEventSchedule(
-                                day = LocalDate.parse(day),
-                                time = LocalTime.parse(time)
-                            )
-                        }.getOrNull()
-                    }
-                } ?: emptyList()
+            val schedules = toEventSchedules(node)
+            val placeNode = node["additionalPlace"]?.takeIf { it.textOrNull("noticePlace") != null } ?: node
 
             return CreateTicketRequest(
                 genre = Genre.CONCERT,
                 artists = artists,
-                place = node["place"]?.asText(),
+                place = findPlaceName(placeNode),
                 title = "",
                 imageUrl = "",
-                ticketEventSchedule = schedules,
-                ticketSaleUrls = emptyList(),
+                ticketEventSchedule = toTicketEventSchedules(schedules),
+                ticketSaleUrls = mergeTicketSaleSchedules(ticketSaleUrls, node["ticketSaleSchedules"]),
                 lineupImage = null,
-                price = prices
+                price = prices,
+                unmatchedArtists = toUnmatchedArtists(artistOrders.filterKeys { foundArtists[it] == null }),
+                datesWithoutTime = schedules.filter { it.second == null }.map { it.first },
+                noticePlace = placeNode.textOrNull("noticePlace") ?: placeNode.textOrNull("place")
             )
+        } catch (exception: GeminiException) {
+            throw exception
         } catch (exception: Exception) {
             return CreateTicketRequest(
                 genre = Genre.CONCERT,
@@ -211,14 +236,20 @@ $placeList
                 title = "",
                 imageUrl = "",
                 ticketEventSchedule = emptyList(),
-                ticketSaleUrls = emptyList(),
+                ticketSaleUrls = ticketSaleUrls,
                 lineupImage = null,
                 price = emptyList()
             )
         }
     }
 
-    fun extractMusicalInfo(info: String, artistList: String, placeList: String): CreateMusicalRequest {
+    fun extractMusicalInfo(
+        info: String,
+        artistList: String,
+        placeList: String,
+        additionalInfo: String?,
+        ticketSaleUrls: List<CreateTicketRequest.TicketSaleUrl>
+    ): CreateMusicalRequest {
         try {
             val prompt =
                 """
@@ -244,6 +275,7 @@ $placeList
 artistId와 name을 그대로 사용하세요.
 
 - 반드시 제공된 artistList 안에서만 선택하세요.
+- 공연명에 이름이 들어 있는 아티스트도 출연자입니다.
 - 순서는 공연 공지에 등장하는 순서를 따르세요.
 - 중복은 제거하세요.
 
@@ -259,11 +291,20 @@ artistId와 name을 그대로 사용하세요.
 
 ------------------------------------
 
+$unmatchedArtistsPrompt
+
+------------------------------------
+
 ## place
 
 공연 장소를 찾아주세요.
 
-- 반드시 placeList 안에서 가장 알맞은 장소를 선택하여 그대로 작성하세요.
+- placeList에서 공연 장소와 같은 장소를 찾아 그대로 작성하세요.
+- 표기만 다른 같은 장소는 선택하고, 같은 장소가 없으면 비슷한 장소를 고르지 말고 null로 작성하세요.
+
+## noticePlace
+
+placeList와 관계없이 자료에 적힌 공연 장소 이름을 그대로 작성하세요. 적혀 있지 않으면 null로 작성하세요.
 
 ------------------------------------
 
@@ -279,21 +320,7 @@ artistId와 name을 그대로 사용하세요.
 - "오픈 회차" 날짜 범위가 별도로 명시되어 있으면 (예: 오픈 회차: 2026.9.5~2026.9.20), 그 범위만 대상으로 한다.
 - "오픈 회차"가 없으면 "공연 기간" 전체를 대상으로 한다.
 
-[요일별 시간 매핑]
-- 텍스트의 요일별 시간표(예: 화,목 5시 / 수,토,공휴일 2시,7시 / 금 3시,8시 / 일 3시 (월 공연없음))를 해석한다.
-- 대상 날짜 범위 안의 모든 날짜에 대해, 해당 요일에 지정된 시간대를 각각 하나의 항목으로 만든다.
-- 하루에 시간대가 2개 이상이면 각각 별도 객체로 분리한다.
-- "공연없음"으로 명시된 날짜는 제외한다.
-- 시간은 24시간 "HH:MM" 형식으로 변환한다 (예: 오후 7시 → "19:00").
-
-예시
-
-[
-  {
-    "day": "2026-08-20",
-    "time": "19:30"
-  }
-]
+$ticketEventPeriodsPrompt
 
 ------------------------------------
 
@@ -328,11 +355,31 @@ artistId와 name을 그대로 사용하세요.
       "role": ""
     }
   ],
+  "unmatchedArtists": [
+    {
+      "name": "",
+      "role": ""
+    }
+  ],
   "place": "",
+  "noticePlace": "",
   "ticketEventSchedule": [
     {
       "day": "2026-01-01",
       "time": "19:00"
+    }
+  ],
+  "ticketEventPeriods": [
+    {
+      "startDay": "2026-01-01",
+      "endDay": "2026-01-31",
+      "weeklyTimes": [
+        {
+          "days": ["화"],
+          "times": ["19:00"]
+        }
+      ],
+      "excludedDays": []
     }
   ],
   "price": [
@@ -362,6 +409,8 @@ placeList
 
 ${placeList}
 
+${additionalInfoPrompt(additionalInfo)}
+
 반드시 JSON 하나만 출력하세요.
                 """.trimIndent()
 
@@ -370,51 +419,42 @@ ${placeList}
             val objectMapper = ObjectMapper()
             val node = objectMapper.readTree(json)
 
-            val artists = node["artists"]?.map {
-                val artist = artistReader.findById(it["artistId"].asLong())
+            val foundArtists = findArtistsInOrder(node, info)
+            val artistOrders = foundArtists.keys.withIndex().associate { (index, artistNode) -> artistNode to index }
+
+            val artists = foundArtists.mapNotNull { (artistNode, artist) ->
+                if (artist == null) return@mapNotNull null
 
                 CreateMusicalRequest.Artist(
                     artistId = artist.id,
                     name = "**${artist.name}** ${artist.subName ?: ""} ${artist.nickname ?: ""}",
-                    role = it["role"].asText()
+                    role = artistNode["role"]?.asText() ?: "",
+                    imageUrl = artist.imageUrl,
+                    order = artistOrders[artistNode]
                 )
-            } ?: emptyList()
+            }.distinctBy { it.artistId }
 
-            val prices = node["price"]?.map {
-                CreateTicketRequest.Price(
-                    type = it["type"].asText(),
-                    price = it["price"].asText()
-                )
-            } ?: emptyList()
+            val prices = mergePrices(node["price"], node["additionalPrice"])
 
-            val schedules = node["ticketEventSchedule"]
-                ?.mapNotNull {
-                    val day = it["day"]?.asText()?.takeIf { value -> value.isNotBlank() }
-                    val time = it["time"]?.asText()?.takeIf { value -> value.isNotBlank() }
-
-                    if (day == null || time == null) {
-                        null
-                    } else {
-                        runCatching {
-                            CreateTicketRequest.TicketEventSchedule(
-                                day = LocalDate.parse(day),
-                                time = LocalTime.parse(time)
-                            )
-                        }.getOrNull()
-                    }
-                } ?: emptyList()
+            val schedules = toEventSchedules(node)
+            val placeNode = node["additionalPlace"]?.takeIf { it.textOrNull("noticePlace") != null } ?: node
 
             return CreateMusicalRequest(
                 genre = Genre.MUSICAL,
                 artists = artists,
-                place = node["place"]?.asText(),
+                place = findPlaceName(placeNode),
                 title = "",
                 imageUrl = "",
-                ticketEventSchedule = schedules,
-                ticketSaleUrls = emptyList(),
+                ticketEventSchedule = toTicketEventSchedules(schedules),
+                ticketSaleUrls = mergeTicketSaleSchedules(ticketSaleUrls, node["ticketSaleSchedules"]),
                 lineupImage = null,
-                price = prices
+                price = prices,
+                unmatchedArtists = toUnmatchedArtists(artistOrders.filterKeys { foundArtists[it] == null }),
+                datesWithoutTime = schedules.filter { it.second == null }.map { it.first },
+                noticePlace = placeNode.textOrNull("noticePlace") ?: placeNode.textOrNull("place")
             )
+        } catch (exception: GeminiException) {
+            throw exception
         } catch (exception: Exception) {
             return CreateMusicalRequest(
                 genre = Genre.MUSICAL,
@@ -423,142 +463,276 @@ ${placeList}
                 title = "",
                 imageUrl = "",
                 ticketEventSchedule = emptyList(),
-                ticketSaleUrls = emptyList(),
+                ticketSaleUrls = ticketSaleUrls,
                 lineupImage = null,
                 price = emptyList()
             )
         }
     }
 
-    fun getArtists(info: String, artistList: String): List<CreateTicketRequest.Artist> {
-        try {
-            val prompt =
-                """공연 정보를 보고 출연하는 아티스트를 아래글을 찾아보고 artistId랑 name을 정리해서 출연하는 아티스트 순서대로 알려줘
-                artistId와 name에 알맞게 리스트 형식으로 그대로 json 형태만 출력해봐
-                내용중 첫번째 숫자가 artistId이고 두번째가 name이야
-                지어내면 안되고 내용만 보고 판단해야 해
-                json 외에 아무런 설명도 말도 하지말고 오로지 json 값만 출력해
-                ${info.replace("\"", "\\\"").replace("{", "").replace("}", "").replace("[", "").replace("]", "")}
-                $artistList
-                """.trimIndent()
-            val json = aiClient.generateContent(prompt)?.replace("`", "")?.replace("json", "")
-            val objectMapper = ObjectMapper()
-            val node = objectMapper.readTree(json)
+    private val unmatchedArtistsPrompt = """
+## unmatchedArtists
 
-            return node.map {
-                val artist = artistReader.findById(it["artistId"].asText().toLong())
-                CreateTicketRequest.Artist(
-                    artistId = artist.id,
-                    name = "**${artist.name}** ${artist.subName ?: ""} ${artist.nickname ?: ""}",
-                )
-            }.distinctBy { it.artistId }
-        } catch (exception: Exception) {
-            return emptyList()
-        }
+공연 공지나 추가 정보에 출연자로 적혀 있지만 artistList에 없는 아티스트를 찾아주세요.
+
+- name은 자료에 적힌 이름만 작성하세요. 이름과 역할이 붙어 있으면 분리하세요.
+- role은 역할이 적혀 있을 때만 작성하고, 없으면 빈 문자열("")로 작성하세요.
+- 공연명에 이름이 들어 있는 아티스트도 출연자입니다 (예: "2027 홍길동 콘서트" → 홍길동). artists에 없으면 반드시 포함하세요.
+- 실제 출연자만 포함하세요. 역할 이름, 제작진, 기획사는 제외하세요.
+- 그룹이 이미 artists에 있으면 그 멤버는 제외하세요.
+- 없으면 빈 배열을 반환하세요.
+
+출력 형식
+
+[
+  {
+    "name": "홍길동",
+    "role": "엘리자벳"
+  }
+]
+    """.trim()
+
+    private val ticketEventPeriodsPrompt = """
+[날짜가 하나씩 적혀 있는 경우]
+- ticketEventSchedule에 날짜마다 하나의 항목으로 작성한다. 하루에 시간대가 2개 이상이면 각각 별도 객체로 분리한다.
+- 시간은 24시간 "HH:MM" 형식으로 변환한다 (예: 오후 7시 → "19:00").
+- 날짜는 적혀 있지만 공연 시간이 적혀 있지 않으면 시간을 추측하지 말고 time을 null로 작성한다.
+
+"ticketEventSchedule": [
+  {
+    "day": "2026-08-20",
+    "time": "19:30"
+  }
+]
+
+[기간으로 적혀 있는 경우]
+- "2026.9.5 ~ 2026.9.20"처럼 기간으로 적혀 있으면 날짜를 하나씩 나열하지 말고 ticketEventPeriods에 기간과 요일별 시간을 작성한다.
+- 요일별 시간표(예: 화,목 5시 / 수,토 2시,7시 / 금 3시,8시 / 일 3시)를 weeklyTimes로 작성한다. days는 월, 화, 수, 목, 금, 토, 일만 사용한다.
+- 요일 구분 없이 시간만 적혀 있으면 days에 모든 요일을 작성한다.
+- 공연 시간이 적혀 있지 않으면 시간을 추측하지 말고 weeklyTimes를 빈 배열로 작성한다.
+- 기간 안에서 공연이 없는 날짜는 excludedDays에 작성한다.
+- 공휴일처럼 요일별 시간과 다른 날짜는 그 날짜의 모든 시간을 ticketEventSchedule에 따로 작성한다.
+
+"ticketEventPeriods": [
+  {
+    "startDay": "2026-09-05",
+    "endDay": "2026-09-20",
+    "weeklyTimes": [
+      {
+        "days": ["화", "목"],
+        "times": ["17:00"]
+      },
+      {
+        "days": ["수", "토"],
+        "times": ["14:00", "19:00"]
+      }
+    ],
+    "excludedDays": ["2026-09-10"]
+  }
+]
+    """.trim()
+
+    private fun findArtist(node: JsonNode): Artist? {
+        val artist = runCatching { artistReader.findById(node["artistId"].asLong()) }.getOrNull()
+        val name = artist?.name ?: node["name"]?.asText()?.trim() ?: ""
+
+        return artistReader.findAllByName(name).singleOrNull()
     }
 
-    fun getMusicalArtists(info: String, artistList: String): List<CreateMusicalRequest.Artist> {
-        try {
-            val prompt =
-                """공연 정보를 보고 출연하는 아티스트를 아래글을 찾아보고 artistId, name, role을 정리해서 출연하는 아티스트 순서대로 알려줘
-                artistId, name, role에 알맞게 리스트 형식으로 그대로 json 형태만 출력해봐
-                추가로 주어진 리스트 내용 중 첫번째 숫자가 artistId이고 두번째가 name이야
-                1. 절대로 지어내면 안되고 내용만 보고 판단해야 해. 
-                2. 출연하지 않는 아티스트는 출력하지 마.
-                3. 출연하지만 리스트에 없는 아티스트는 출력하지 마.
-                4. json 외에 아무런 설명도 말도 하지말고 오로지 json 값만 출력해
-                ${info.replace("\"", "\\\"").replace("{", "").replace("}", "").replace("[", "").replace("]", "")}
-                $artistList
-                """.trimIndent()
-            val json = aiClient.generateContent(prompt)?.replace("`", "")?.replace("json", "")
-            val objectMapper = ObjectMapper()
-            val node = objectMapper.readTree(json)
-
-            return node.map {
-                val artist = artistReader.findById(it["artistId"].asText().toLong())
-                CreateMusicalRequest.Artist(
-                    artistId = artist.id,
-                    name = "**${artist.name}** ${artist.subName ?: ""} ${artist.nickname ?: ""}",
-                    role = it["role"].asText()
-                )
-            }.distinctBy { it.artistId }
-        } catch (exception: Exception) {
-            return emptyList()
+    private fun findArtistsInOrder(node: JsonNode, info: String): Map<JsonNode, Artist?> {
+        val nodesOf = { field: String -> node[field]?.toList() ?: emptyList() }
+        val foundArtists = listOf("additionalArtists", "artists", "unmatchedArtists").flatMap(nodesOf)
+            .associateWith { findArtist(it) }
+        val positions = foundArtists.mapValues { (artistNode, artist) ->
+            listOfNotNull(artistNode.textOrNull("name"), artist?.subName?.takeIf { it.isNotBlank() })
+                .firstNotNullOfOrNull { findNamePosition(info, it) }
         }
+
+        val noticeArtists = nodesOf("artists").toMutableList()
+        nodesOf("unmatchedArtists").forEach { unmatchedArtist ->
+            val position = positions[unmatchedArtist] ?: Int.MAX_VALUE
+            val index = noticeArtists.indexOfFirst { (positions[it] ?: -1) > position }
+            noticeArtists.add(if (index < 0) noticeArtists.size else index, unmatchedArtist)
+        }
+
+        return (nodesOf("additionalArtists") + noticeArtists).associateWith { foundArtists[it] }
     }
 
-    fun getPlace(info: String, placeList: String): String {
-        try {
-            val prompt =
-                """아래 글에서 장소 찾아보는 거야 그 장소를 찾아서 아래 장소 리스트 장소 텍스트 그대로 작성하면 돼
-                지어내면 안되고 내용만 보고 장소 리스트 안에서 비슷한 장소를 찾아서 판단해야 해 무조건 리스트안에 있는 텍스트 그대로 써야해
-                주어진 리스트중에 없으면 장소 그대로 출력해
-                장소 외에 아무런 설명도 말도 하지말고 오로지 장소 값만 출력해
-                ${info.replace("\"", "\\\"").replace("{", "").replace("}", "").replace("[", "").replace("]", "")}
-                $placeList
-                """.trimIndent()
-            val json =
-                aiClient.generateContent(prompt)?.replace("`", "")?.replace("json", "")
-            return json.toString().trim()
-        } catch (exception: Exception) {
-            return ""
-        }
+    private fun findNamePosition(info: String, name: String): Int? {
+        val pattern = Regex.escape(name)
+
+        return listOf("(?<![\\p{L}\\p{N}])$pattern(?![\\p{L}\\p{N}])", pattern)
+            .firstNotNullOfOrNull { Regex(it, RegexOption.IGNORE_CASE).find(info)?.range?.first }
     }
 
-    fun getTicketEventSchedules(info: String): List<CreateTicketRequest.TicketEventSchedule> {
-        try {
-            val prompt =
-                """
-                여기서 공연 날짜를 day와 time에 알맞게 
-                day는 2024-01-01 처럼 하고 time은 13:00 처럼해서 리스트 형태로 json 형태만 출력해봐
-                지어내면 안되고 내용만 보고 판단해야 해
-                n차 티켓오픈에 대한 내용이 있으면 오로지 n차 티켓오픈의 공연 날짜에 해당하는 날만 정리해서 출력해
-                json 외에 아무런 설명도 말도 하지말고 오로지 json 값만 출력해
-                ${info.replace("\"", "\\\"").replace("{", "").replace("}", "").replace("[", "").replace("]", "")}
-                """.trimIndent()
+    private fun findPlaceName(node: JsonNode): String? =
+        node.textOrNull("place")?.let { runCatching { placeReader.findByPlaceName(it).placeName }.getOrNull() }
 
-            val json = aiClient.generateContent(prompt)?.replace("`", "")?.replace("json", "")
-            val objectMapper = ObjectMapper()
-            val node = objectMapper.readTree(json)
-            val dateFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
-            val timeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+    private fun toEventSchedules(node: JsonNode): List<Pair<LocalDate, LocalTime?>> {
+        val listedSchedules = node["ticketEventSchedule"]?.mapNotNull {
+            runCatching {
+                LocalDate.parse(it["day"].asText()) to runCatching { LocalTime.parse(it["time"].asText()) }.getOrNull()
+            }.getOrNull()
+        } ?: emptyList()
+        val listedDays = listedSchedules.filter { it.second != null }.map { it.first }.toSet()
+        val periodSchedules = node["ticketEventPeriods"]
+            ?.flatMap { runCatching { expandPeriod(it) }.getOrDefault(emptyList()) }
+            ?.filter { it.first !in listedDays }
+            ?: emptyList()
+        val schedules = (listedSchedules + periodSchedules).distinct()
+        val daysWithTime = schedules.filter { it.second != null }.map { it.first }.toSet()
 
-            return node.map {
-                CreateTicketRequest.TicketEventSchedule(
-                    day = LocalDate.parse(it["day"].asText(), dateFormatter),
-                    time = LocalTime.parse(it["time"].asText(), timeFormatter)
-                )
+        return schedules
+            .filter { it.second != null || it.first !in daysWithTime }
+            .sortedWith(compareBy({ it.first }, { it.second }))
+    }
+
+    private fun expandPeriod(node: JsonNode): List<Pair<LocalDate, LocalTime?>> {
+        val weeklyTimes = node["weeklyTimes"]?.flatMap { weekly ->
+            weekly["days"].flatMap { day -> weekly["times"].map { day.asText() to LocalTime.parse(it.asText()) } }
+        } ?: emptyList()
+        val excludedDays = node["excludedDays"]?.map { it.asText() } ?: emptyList()
+
+        return LocalDate.parse(node["startDay"].asText())
+            .datesUntil(LocalDate.parse(node["endDay"].asText()).plusDays(1))
+            .limit(MAX_PERIOD_DAYS)
+            .toList()
+            .filter { it.toString() !in excludedDays }
+            .flatMap { day ->
+                if (weeklyTimes.isEmpty()) {
+                    listOf(day to null)
+                } else {
+                    val dayOfWeek = "월화수목금토일"[day.dayOfWeek.ordinal].toString()
+                    weeklyTimes.filter { it.first == dayOfWeek }.map { day to it.second }
+                }
             }
-        } catch (exception: Exception) {
-            return emptyList()
+    }
+
+    private fun toTicketEventSchedules(schedules: List<Pair<LocalDate, LocalTime?>>) =
+        schedules.mapNotNull { (day, time) -> time?.let { CreateTicketRequest.TicketEventSchedule(day = day, time = it) } }
+
+    private fun JsonNode.textOrNull(field: String): String? =
+        this[field]?.takeUnless { it.isNull }?.asText()?.trim()?.takeIf { it.isNotBlank() }
+
+    private fun toUnmatchedArtists(orders: Map<JsonNode, Int>): List<CreateTicketRequest.UnmatchedArtist> =
+        orders.map { (node, order) ->
+            CreateTicketRequest.UnmatchedArtist(
+                name = node["name"]?.asText()?.trim() ?: "",
+                role = node["role"]?.asText()?.trim() ?: "",
+                order = order
+            )
+        }.filter { it.name.isNotBlank() }.distinctBy { it.name.replace(" ", "") }
+
+    private fun additionalInfoPrompt(additionalInfo: String?): String {
+        if (additionalInfo.isNullOrBlank()) return ""
+
+        return """
+=========================
+추가 정보
+=========================
+
+$additionalInfo
+
+------------------------------------
+
+## 추가 정보 규칙
+
+- 추가 정보는 관리자가 직접 입력한 내용입니다. 공연 공지와 함께 위의 모든 항목을 추출하는 근거로 사용하세요.
+- 출연 아티스트와 역할, 공연 일시, 예매 일정, 티켓 가격, 장소가 자유롭게 적혀 있습니다. "[공연일시]"처럼 제목이 있으면 그 항목으로 보고, 없으면 내용을 보고 판단하세요.
+- 공연 공지와 추가 정보가 서로 다르면 추가 정보를 우선하고, 추가 정보에 없는 항목은 공연 공지에서 추출하세요.
+- 추가 정보에 공연 시간이나 요일별 시간만 있으면 공연 공지의 날짜나 기간과 합쳐서 작성하세요.
+- 가격이 "16만 5천원"처럼 적혀 있어도 "165,000원" 형식으로 작성하세요.
+- 연도가 없으면 공연 공지의 날짜와 오늘 날짜(${LocalDate.now()})를 기준으로 판단하세요.
+- "홍길동엘리자벳"처럼 이름과 역할이 붙어 있으면 artistList를 참고하여 이름과 역할을 분리하세요.
+
+## additionalArtists
+
+최종 출력 JSON에 additionalArtists를 추가하여 추가 정보에 적힌 출연자를 모두 작성하세요. 추가 정보에 출연자가 있어도 artists와 unmatchedArtists에는 공연명과 공연 공지에 있는 출연자를 빠짐없이 작성하세요.
+
+- artistList에 있으면 artistId와 name을 그대로 사용하고, 없으면 artistId를 null로 작성하세요.
+- role은 역할이 적혀 있을 때만 작성하고, 없으면 빈 문자열("")로 작성하세요.
+- 추가 정보에 출연자가 없으면 빈 배열을 반환하세요.
+
+"additionalArtists": [
+  {
+    "artistId": null,
+    "name": "홍길동",
+    "role": "엘리자벳"
+  }
+]
+
+## additionalPlace
+
+최종 출력 JSON에 additionalPlace를 추가하여 추가 정보에 적힌 공연 장소를 작성하세요. 추가 정보에 장소가 없으면 null로 작성하세요.
+
+- noticePlace에는 추가 정보에 적힌 이름을 그대로, place에는 placeList에 있는 같은 장소를 작성하세요. 같은 장소가 없으면 place는 null로 작성하세요.
+
+"additionalPlace": {
+  "place": null,
+  "noticePlace": "올림픽공원 올림픽홀"
+}
+
+## additionalPrice
+
+최종 출력 JSON에 additionalPrice를 추가하여 추가 정보에 적힌 티켓 가격을 작성하세요. price에는 공연 공지에 적힌 가격을 작성하세요.
+
+- 공연 공지에 같은 좌석이 있으면 type을 공연 공지와 똑같이 작성하세요 (예: "VIP" → "VIP석").
+- 추가 정보에 가격이 없으면 빈 배열을 반환하세요.
+
+"additionalPrice": [
+  {
+    "type": "VIP석",
+    "price": "165,000원"
+  }
+]
+
+## ticketSaleSchedules
+
+최종 출력 JSON에 ticketSaleSchedules를 추가하여 추가 정보에 적힌 티켓 오픈(예매 시작) 일정을 작성하세요.
+
+- 공연 공지에만 있는 일정은 포함하지 마세요. 추가 정보에 티켓 오픈 일정이 없으면 빈 배열을 반환하세요.
+- type은 "선예매" 또는 "일반예매"만 사용하세요. 선예매나 일반예매라고 적혀 있으면 일정이 하나뿐이어도 적힌 그대로 작성하세요.
+- 선예매/일반예매 구분 없이 일정이 여러 개면 마지막만 "일반예매", 나머지는 "선예매"로 작성하세요.
+
+"ticketSaleSchedules": [
+  {
+    "day": "2026-08-01",
+    "time": "20:00",
+    "type": "일반예매"
+  }
+]
+        """.trim()
+    }
+
+    private fun mergePrices(price: JsonNode?, additionalPrice: JsonNode?): List<CreateTicketRequest.Price> =
+        ((price?.toList() ?: emptyList()) + (additionalPrice?.toList() ?: emptyList()))
+            .associate { it["type"].asText() to it["price"].asText() }
+            .map { (type, price) -> CreateTicketRequest.Price(type = type, price = price) }
+
+    private fun mergeTicketSaleSchedules(
+        ticketSaleUrls: List<CreateTicketRequest.TicketSaleUrl>,
+        node: JsonNode?
+    ): List<CreateTicketRequest.TicketSaleUrl> {
+        val schedules = node?.mapNotNull {
+            runCatching {
+                CreateTicketRequest.TicketSaleSchedule(
+                    day = LocalDate.parse(it["day"].asText()),
+                    time = LocalTime.parse(it["time"].asText()),
+                    type = it["type"].asText()
+                )
+            }.getOrNull()
+        } ?: emptyList()
+        val types = schedules.map { it.type }
+
+        return ticketSaleUrls.map { ticketSaleUrl ->
+            ticketSaleUrl.copy(
+                ticketSaleSchedules = (ticketSaleUrl.ticketSaleSchedules.filter { it.type !in types } + schedules)
+                    .sortedWith(compareBy({ it.day }, { it.time }))
+            )
         }
     }
 
-    fun getPrices(info: String): List<CreateTicketRequest.Price> {
-        try {
-            val prompt =
-                """
-                여기서 공연 가격을 type과 price에 알맞게 
-                type은 R석 같은거고 price는 143,000원 처럼해서 원이랑 , 꼭 쓰고 리스트 형태로 json 형태만 출력해봐
-                지어내면 안되고 내용만 보고 판단해야 해
-                내용에 가격이 없으면 아무값도 반환하지마
-                json 외에 아무런 설명도 말도 하지말고 오로지 json 값만 출력해 json 이라는 말도 하지마
-                ${info.replace("\"", "\\\"").replace("{", "").replace("}", "").replace("[", "").replace("]", "")}
-                """.trimIndent()
-
-            val json =
-                aiClient.generateContent(prompt)?.replace("`", "")?.replace("json", "")
-            val objectMapper = ObjectMapper()
-            val node = objectMapper.readTree(json)
-
-            return node.map {
-                CreateTicketRequest.Price(
-                    type = it["type"].asText(),
-                    price = it["price"].asText()
-                )
-            }
-        } catch (exception: Exception) {
-            return emptyList()
-        }
+    companion object {
+        private const val MAX_PERIOD_DAYS = 366L
     }
 }

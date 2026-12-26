@@ -2,40 +2,40 @@ package com.newket.api.controller.admin
 
 import com.newket.application.admin.AdminService
 import com.newket.application.admin.dto.*
-import com.newket.client.crawling.CrawlArtistRequest
 import com.newket.client.crawling.CreateMusicalRequest
 import com.newket.client.crawling.CreateTicketRequest
 import com.newket.infra.jpa.ticket.constant.Genre
 import jakarta.servlet.http.HttpServletRequest
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import jakarta.servlet.http.HttpServletResponse
 import org.springframework.web.bind.annotation.*
 import org.springframework.web.multipart.MultipartFile
 
 @RestController
 class AdminController(private val adminService: AdminService) {
     @PostMapping(AdminApi.V1.LOGIN)
-    fun login(@RequestBody request: AdminLoginRequest, httpRequest: HttpServletRequest): AdminLoginResponse {
-        return adminService.login(request, httpRequest)
+    fun login(
+        @RequestBody request: AdminLoginRequest,
+        httpRequest: HttpServletRequest,
+        httpResponse: HttpServletResponse
+    ): AdminLoginResponse {
+        return adminService.login(request, httpRequest, httpResponse)
     }
 
     @PostMapping(AdminApi.V1.LOGOUT)
-    fun logout(httpRequest: HttpServletRequest) {
-        return adminService.logout(httpRequest)
+    fun logout(httpRequest: HttpServletRequest, httpResponse: HttpServletResponse) {
+        return adminService.logout(httpRequest, httpResponse)
     }
 
     // 티켓 크롤링
     @PostMapping(AdminApi.V1.TICKET_FETCH)
-    suspend fun fetchTicket(@RequestBody request: TextDto): CreateTicketRequest =
-        withContext(Dispatchers.Default) {
-            adminService.fetchTicket(request.text)
-        }
+    suspend fun fetchTicket(@RequestBody request: FetchTicketRequest): CreateTicketRequest {
+        return adminService.fetchTicket(request)
+    }
 
     @PostMapping(AdminApi.V1.TICKET_FETCH_MUSICAL)
-    suspend fun fetchMusical(@RequestBody request: TextDto): CreateMusicalRequest =
-        withContext(Dispatchers.Default) {
-            adminService.fetchMusical(request.text)
-        }
+    suspend fun fetchMusical(@RequestBody request: FetchTicketRequest): CreateMusicalRequest {
+        return adminService.fetchMusical(request)
+    }
 
     // 새 티켓 추가
     @PostMapping(AdminApi.V1.TICKET)
@@ -44,8 +44,13 @@ class AdminController(private val adminService: AdminService) {
     }
 
     @PutMapping(AdminApi.V1.TICKET_DETAIL)
-    fun updateTicket(@PathVariable ticketId: Long, @RequestBody createTicketRequest: CreateTicketRequest) {
-        return adminService.updateTicket(ticketId, createTicketRequest)
+    fun updateTicket(
+        @PathVariable ticketId: Long,
+        @RequestBody createTicketRequest: CreateTicketRequest,
+        @RequestParam(defaultValue = "false") notifySale: Boolean,
+        @RequestParam(defaultValue = "false") notifyArtist: Boolean
+    ) {
+        return adminService.updateTicket(ticketId, createTicketRequest, notifySale, notifyArtist)
     }
 
     @GetMapping(AdminApi.V1.TICKET_DETAIL)
@@ -59,29 +64,19 @@ class AdminController(private val adminService: AdminService) {
     }
 
     @PutMapping(AdminApi.V1.TICKET_MUSICAL_DETAIL)
-    fun updateMusical(@PathVariable ticketId: Long, @RequestBody createMusicalRequest: CreateMusicalRequest) {
-        return adminService.updateMusical(ticketId, createMusicalRequest)
+    fun updateMusical(
+        @PathVariable ticketId: Long,
+        @RequestBody createMusicalRequest: CreateMusicalRequest,
+        @RequestParam(defaultValue = "false") notifySale: Boolean,
+        @RequestParam(defaultValue = "false") notifyArtist: Boolean
+    ) {
+        return adminService.updateMusical(ticketId, createMusicalRequest, notifySale, notifyArtist)
     }
 
     @GetMapping(AdminApi.V1.TICKET_MUSICAL_DETAIL)
     fun getMusical(@PathVariable ticketId: Long): CreateMusicalRequest {
         return adminService.getMusical(ticketId)
     }
-
-    // 추가예매 추가
-//    @PostMapping(AdminApi.V1.TICKET_ADDITIONAL_SALE)
-//    fun createTicketSaleScheduleBuffer(
-//        @RequestBody request: AddTicketSaleScheduleRequest,
-//        @PathVariable ticketSaleUrlId: Long
-//    ) {
-//        return adminService.createTicketSaleScheduleBuffer(request, ticketSaleUrlId)
-//    }
-
-    // 아티스트 추가
-//    @PostMapping(AdminApi.V1.TICKET_ADDITIONAL_ARTIST)
-//    fun createTicketArtistBuffer(@RequestBody artists: AddTicketArtistsRequest, @PathVariable ticketId: Long) {
-//        return adminService.createTicketArtistBuffer(artists, ticketId)
-//    }
 
     @GetMapping(AdminApi.V1.TICKET_STATUS)
     fun getTickets(
@@ -94,6 +89,17 @@ class AdminController(private val adminService: AdminService) {
     @DeleteMapping(AdminApi.V1.TICKET_DETAIL)
     fun deleteTicket(@PathVariable ticketId: Long) {
         return adminService.deleteTicket(ticketId)
+    }
+
+    // 예약된 알림
+    @GetMapping(AdminApi.V1.NOTIFICATION)
+    fun getReservedNotifications(): List<ReservedNotificationResponse> {
+        return adminService.getReservedNotifications()
+    }
+
+    @PostMapping(AdminApi.V1.NOTIFICATION_CANCEL)
+    fun cancelNotifications(@RequestBody request: List<CancelNotificationRequest>) {
+        return adminService.cancelNotifications(request)
     }
 
     // 아티스트DB
@@ -113,19 +119,29 @@ class AdminController(private val adminService: AdminService) {
     }
 
     @PostMapping(AdminApi.V1.ARTIST_CRAWLING)
-    fun crawlingArtist(@RequestParam query: String): CrawlArtistRequest {
+    fun crawlingArtist(@RequestParam query: String): CrawlArtistResponse {
         return adminService.crawlingArtist(query)
     }
 
-//    @PostMapping(AdminApi.V1.ARTIST_FETCH)
-//    fun fetchArtists(@RequestBody request: TextDto): List<CreateTicketRequest.Artist> {
-//        return adminService.fetchTicketArtist(request.text)
-//    }
+    @PostMapping(AdminApi.V1.ARTIST_SUGGEST)
+    fun suggestArtist(@RequestBody request: SuggestArtistRequest): SuggestArtistResponse {
+        return adminService.suggestArtist(request)
+    }
+
+    @PostMapping(AdminApi.V1.ARTIST)
+    fun createArtist(@RequestBody request: ArtistTableDto): ArtistTableDto {
+        return adminService.createArtist(request)
+    }
 
     // 그룹DB
     @GetMapping(AdminApi.V1.GROUP)
     fun getAllGroups(): List<GroupTableDto> {
         return adminService.getAllGroups()
+    }
+
+    @PostMapping(AdminApi.V1.GROUP)
+    fun createGroup(@RequestBody request: CreateGroupRequest): CreateGroupResponse {
+        return adminService.createGroup(request)
     }
 
     @PutMapping(AdminApi.V1.GROUP)
@@ -147,6 +163,16 @@ class AdminController(private val adminService: AdminService) {
     @PostMapping(AdminApi.V1.PLACE_SEARCH)
     fun searchPlace(@RequestBody request: TextDto): List<PlaceTableDto> {
         return adminService.searchPlace(request.text)
+    }
+
+    @PostMapping(AdminApi.V1.PLACE_SUGGEST)
+    fun suggestPlace(@RequestBody request: TextDto): SuggestPlaceResponse {
+        return adminService.suggestPlace(request.text)
+    }
+
+    @PostMapping(AdminApi.V1.PLACE)
+    fun createPlace(@RequestBody request: PlaceTableDto): PlaceTableDto {
+        return adminService.createPlace(request)
     }
 
     //S3

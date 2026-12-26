@@ -4,6 +4,7 @@ import com.newket.infra.mongodb.ticket_buffer.repository.TicketArtistBufferRepos
 import com.newket.infra.mongodb.ticket_buffer.repository.TicketBufferRepository
 import com.newket.infra.mongodb.ticket_buffer.repository.TicketSaleBufferRepository
 import org.springframework.stereotype.Service
+import java.time.LocalDateTime
 
 @Service
 class TicketBufferRemover(
@@ -18,4 +19,20 @@ class TicketBufferRemover(
     fun deleteAllTicketSaleBuffer() = ticketSaleBufferRepository.deleteAll()
 
     fun deleteAllTicketArtistBuffer() = ticketArtistBufferRepository.deleteAll()
+
+    fun deleteNotificationBufferByTicketId(ticketId: Long) {
+        ticketSaleBufferRepository.deleteAllByTicketId(ticketId)
+        ticketArtistBufferRepository.deleteAllByTicketId(ticketId)
+    }
+
+    fun deleteTicketSaleBuffer(ticketId: Long) = ticketSaleBufferRepository.deleteAllByTicketId(ticketId)
+
+    fun deleteTicketArtistBuffer(ticketId: Long, artistId: Long) =
+        ticketArtistBufferRepository.deleteAllByTicketIdAndArtistId(ticketId, artistId)
+
+    fun deleteTicketSaleBufferNotIn(ticketId: Long, dateTimes: List<LocalDateTime>) =
+        ticketSaleBufferRepository.deleteAllByTicketIdAndDateTimeNotIn(ticketId, dateTimes)
+
+    fun deleteTicketArtistBufferNotIn(ticketId: Long, artistIds: List<Long>) =
+        ticketArtistBufferRepository.deleteAllByTicketIdAndArtistIdNotIn(ticketId, artistIds)
 }

@@ -14,11 +14,22 @@ data class CreateTicketRequest(
     val ticketEventSchedule: List<TicketEventSchedule>,
     val ticketSaleUrls: List<TicketSaleUrl>,
     val lineupImage: String?,
-    val price: List<Price>
+    val price: List<Price>,
+    val unmatchedArtists: List<UnmatchedArtist> = emptyList(),
+    val datesWithoutTime: List<LocalDate> = emptyList(),
+    val noticePlace: String? = null,
+    val isOnSale: Boolean = false
 ) {
     data class Artist(
         val artistId: Long,
         val name: String,
+        val imageUrl: String? = null,
+        val order: Int? = null,
+    )
+    data class UnmatchedArtist(
+        val name: String,
+        val role: String,
+        val order: Int? = null,
     )
     data class TicketSaleUrl(
         val ticketProvider: TicketProvider,

@@ -12,6 +12,7 @@ import com.newket.domain.artist.ArtistAppender
 import com.newket.domain.artist.ArtistReader
 import com.newket.domain.artist.ArtistRemover
 import com.newket.domain.ticket.*
+import com.newket.domain.ticket.exception.TicketException
 import com.newket.domain.ticket_artist.TicketArtistAppender
 import com.newket.domain.ticket_artist.TicketArtistReader
 import com.newket.domain.ticket_buffer.TicketBufferAppender
@@ -34,16 +35,17 @@ import com.newket.infra.mongodb.ticket_cache.entity.TicketCache
 import com.newket.infra.mongodb.ticket_cache.entity.TicketEventSchedule
 import com.newket.infra.mongodb.ticket_cache.entity.TicketSaleSchedule
 import jakarta.servlet.http.HttpServletRequest
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withTimeout
+import jakarta.servlet.http.HttpServletResponse
+import kotlinx.coroutines.*
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.multipart.MultipartFile
+import java.io.IOException
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.util.*
+import kotlin.time.Duration.Companion.milliseconds
 
 @Service
 @Transactional(readOnly = true)
@@ -70,32 +72,40 @@ class AdminService(
     private val ticketArtistReader: TicketArtistReader,
     private val placeRemover: PlaceRemover,
     private val artistCrawlingClient: ArtistCrawlingClient,
+    private val placeCrawlingClient: PlaceCrawlingClient,
     private val adminSessionAuthService: AdminSessionAuthService,
 ) {
     @Transactional
-    fun login(request: AdminLoginRequest, httpRequest: HttpServletRequest): AdminLoginResponse {
+    fun login(
+        request: AdminLoginRequest,
+        httpRequest: HttpServletRequest,
+        httpResponse: HttpServletResponse
+    ): AdminLoginResponse {
         val adminUserInfo = adminSessionAuthService.login(
             username = request.username,
             password = request.password,
-            request = httpRequest
+            request = httpRequest,
+            response = httpResponse
         )
         return AdminLoginResponse(
             name = adminUserInfo.name
         )
     }
 
-    fun logout(httpRequest: HttpServletRequest) {
-        adminSessionAuthService.logout(httpRequest)
+    fun logout(httpRequest: HttpServletRequest, httpResponse: HttpServletResponse) {
+        adminSessionAuthService.logout(httpRequest, httpResponse)
     }
 
-    suspend fun fetchTicket(url: String): CreateTicketRequest = coroutineScope {
-        val (ticketInfo, ticketRaw, artistList, placeList) = fetchTicketData(url)
+    suspend fun fetchTicket(request: FetchTicketRequest): CreateTicketRequest = withContext(Dispatchers.IO) {
+        val (ticketInfo, ticketRaw, artistList, placeList) = fetchTicketData(request)
 
-        val extractedInfo = withTimeout(4 * 60 * 1000) {
+        val extractedInfo = withTimeout((4 * 60 * 1000).milliseconds) {
             ticketAiClient.extractInfo(
                 info = ticketRaw,
                 artistList = artistList,
-                placeList = placeList
+                placeList = placeList,
+                additionalInfo = request.additionalInfo,
+                ticketSaleUrls = ticketInfo.ticketSaleUrls
             )
         }
 
@@ -103,18 +113,24 @@ class AdminService(
             artists = extractedInfo.artists,
             place = extractedInfo.place,
             ticketEventSchedule = extractedInfo.ticketEventSchedule,
-            price = extractedInfo.price
+            ticketSaleUrls = extractedInfo.ticketSaleUrls,
+            price = extractedInfo.price,
+            unmatchedArtists = extractedInfo.unmatchedArtists,
+            datesWithoutTime = extractedInfo.datesWithoutTime,
+            noticePlace = extractedInfo.noticePlace
         )
     }
 
-    suspend fun fetchMusical(url: String): CreateMusicalRequest = coroutineScope {
-        val (ticketInfo, ticketRaw, artistList, placeList) = fetchTicketData(url)
+    suspend fun fetchMusical(request: FetchTicketRequest): CreateMusicalRequest = withContext(Dispatchers.IO) {
+        val (ticketInfo, ticketRaw, artistList, placeList) = fetchTicketData(request)
 
-        val extractedInfo = withTimeout(4 * 60 * 1000) {
+        val extractedInfo = withTimeout((4 * 60 * 1000).milliseconds) {
             ticketAiClient.extractMusicalInfo(
                 info = ticketRaw,
                 artistList = artistList,
-                placeList = placeList
+                placeList = placeList,
+                additionalInfo = request.additionalInfo,
+                ticketSaleUrls = ticketInfo.ticketSaleUrls
             )
         }
 
@@ -125,28 +141,49 @@ class AdminService(
             title = ticketInfo.title,
             imageUrl = ticketInfo.imageUrl,
             ticketEventSchedule = extractedInfo.ticketEventSchedule,
-            ticketSaleUrls = ticketInfo.ticketSaleUrls,
+            ticketSaleUrls = extractedInfo.ticketSaleUrls,
             lineupImage = ticketInfo.lineupImage,
-            price = extractedInfo.price
+            price = extractedInfo.price,
+            unmatchedArtists = extractedInfo.unmatchedArtists,
+            datesWithoutTime = extractedInfo.datesWithoutTime,
+            noticePlace = extractedInfo.noticePlace
         )
     }
 
-    private suspend fun fetchTicketData(url: String): FetchTicketDataResult = coroutineScope {
-        val ticketInfoDeferred = async { ticketCrawlingClient.fetchTicketInfo(url) }
-        val ticketRawDeferred = async { ticketCrawlingClient.fetchTicketRaw(url) }
-        val artistListDeferred = async {
-            artistReader.findAll().map { "${it.id} ${it.name} ${it.subName ?: ""} ${it.nickname ?: ""}" }.toString()
-        }
+    private suspend fun fetchTicketData(request: FetchTicketRequest): FetchTicketDataResult = coroutineScope {
+        val ticketInfoDeferred = async { ticketCrawlingClient.fetchTicketInfo(request.url) }
+        val ticketRawDeferred = async { ticketCrawlingClient.fetchTicketRaw(request.url) }
+        val artistsDeferred = async { artistReader.findAll() }
         val placeDeferred = async {
             placeReader.findAll().map { it.placeName }.toString()
         }
 
-        val ticketInfo = withTimeout(2 * 60 * 1000) { ticketInfoDeferred.await() }
-        val ticketRaw = withTimeout(2 * 60 * 1000) { ticketRawDeferred.await() }
-        val artistList = artistListDeferred.await()
+        val ticketInfo = withTimeout((2 * 60 * 1000).milliseconds) { ticketInfoDeferred.await() }
+        val ticketRaw = withTimeout((2 * 60 * 1000).milliseconds) { ticketRawDeferred.await() }
+        val info = "공연명: ${ticketInfo.title}\n$ticketRaw"
+        val artistList = findMentionedArtists(artistsDeferred.await(), "$info ${request.additionalInfo ?: ""}")
+            .map { "${it.id} ${it.name} ${it.subName ?: ""} ${it.nickname ?: ""}" }.toString()
         val place = placeDeferred.await()
 
-        FetchTicketDataResult(ticketInfo, ticketRaw, artistList, place)
+        FetchTicketDataResult(ticketInfo, info, artistList, place)
+    }
+
+    private fun findMentionedArtists(
+        artists: List<com.newket.infra.jpa.artist.entity.Artist>,
+        text: String
+    ): List<com.newket.infra.jpa.artist.entity.Artist> {
+        val normalize = { value: String -> value.filter { it.isLetterOrDigit() }.lowercase() }
+        val toKeywords = { value: String -> value.split(",", "/", "(", ")").map(normalize).filter { it.isNotBlank() } }
+        val normalizedText = normalize(text)
+        val sharedNicknames = artists.flatMap { artist -> toKeywords(artist.nickname ?: "").distinct() }
+            .groupingBy { it }.eachCount()
+            .filterValues { it > 1 }.keys
+
+        return artists.filter { artist ->
+            val keywords = listOfNotNull(artist.name, artist.subName).flatMap(toKeywords) +
+                    (toKeywords(artist.nickname ?: "") - sharedNicknames)
+            keywords.any { it in normalizedText }
+        }
     }
 
     private data class FetchTicketDataResult(
@@ -170,7 +207,7 @@ class AdminService(
     }
 
     @Transactional
-    fun updateTicket(ticketId: Long, request: CreateTicketRequest) {
+    fun updateTicket(ticketId: Long, request: CreateTicketRequest, notifySale: Boolean, notifyArtist: Boolean) {
         val ticket = ticketReader.findTicketById(ticketId)
 
         // 기존 데이터 삭제
@@ -194,6 +231,7 @@ class AdminService(
                 savedTicket.ticketSaleSchedules,
                 savedTicket.ticketArtists
             )
+            saveNotificationBuffer(existingCache, savedTicket, notifySale, notifyArtist)
         }
 
         // TicketBuffer에 해당 ticketId가 있는지 확인하고 있으면 삭제 후 추가
@@ -222,6 +260,7 @@ class AdminService(
                 CreateTicketRequest.Artist(
                     artistId = it.artist.id,
                     name = it.artist.name,
+                    imageUrl = it.artist.imageUrl,
                 )
             },
             place = ticket.place.placeName,
@@ -250,9 +289,15 @@ class AdminService(
             },
             lineupImage = ticketArtistReader.findLineUpByTicketId(ticketId)?.imageUrl,
             price = ticketReader.findAllPricesByTicketId(ticketId)
-                .map { CreateTicketRequest.Price(type = it.type, price = it.price) }
+                .map { CreateTicketRequest.Price(type = it.type, price = it.price) },
+            isOnSale = isOnSale(ticketId)
         )
     }
+
+    private fun isOnSale(ticketId: Long): Boolean =
+        ticketCacheReader.findByTicketId(ticketId)
+            ?.ticketEventSchedules.orEmpty()
+            .any { it.dateTime.isAfter(LocalDateTime.now()) }
 
     @Transactional
     fun createMusical(request: CreateMusicalRequest) {
@@ -267,7 +312,7 @@ class AdminService(
     }
 
     @Transactional
-    fun updateMusical(ticketId: Long, request: CreateMusicalRequest) {
+    fun updateMusical(ticketId: Long, request: CreateMusicalRequest, notifySale: Boolean, notifyArtist: Boolean) {
         val ticket = ticketReader.findTicketById(ticketId)
 
         // 기존 데이터 삭제
@@ -291,6 +336,7 @@ class AdminService(
                 musicalTicket.ticketSaleSchedules,
                 musicalTicket.ticketArtists
             )
+            saveNotificationBuffer(existingCache, musicalTicket, notifySale, notifyArtist)
         }
 
         // TicketBuffer에 해당 ticketId가 있는지 확인하고 있으면 삭제 후 추가
@@ -319,7 +365,8 @@ class AdminService(
                 CreateMusicalRequest.Artist(
                     artistId = it.artist.id,
                     name = it.artist.name,
-                    role = ticketArtistReader.findMusicalArtistByTicketArtistId(it.id)!!.role
+                    role = ticketArtistReader.findMusicalArtistByTicketArtistId(it.id)!!.role,
+                    imageUrl = it.artist.imageUrl
                 )
             },
             place = ticket.place.placeName,
@@ -348,7 +395,8 @@ class AdminService(
             },
             lineupImage = ticketArtistReader.findLineUpByTicketId(ticketId)?.imageUrl,
             price = ticketReader.findAllPricesByTicketId(ticketId)
-                .map { CreateTicketRequest.Price(type = it.type, price = it.price) }
+                .map { CreateTicketRequest.Price(type = it.type, price = it.price) },
+            isOnSale = isOnSale(ticketId)
         )
     }
 
@@ -364,7 +412,7 @@ class AdminService(
                 TicketEventSchedule(ticket = ticket, day = it.day, time = it.time)
             )
         }.sortedBy { it.time }.sortedBy { it.day }
-        val ticketSaleScheduleList = request.ticketSaleUrls.map {
+        val ticketSaleScheduleList = request.ticketSaleUrls.flatMap {
             val ticketSaleUrl = ticketAppender.saveTicketSaleUrl(
                 TicketSaleUrl(
                     ticket = ticket, ticketProvider = it.ticketProvider, url = it.url, isDirectUrl = it.isDirectUrl
@@ -377,11 +425,11 @@ class AdminService(
                     )
                 )
             }
-        }.flatten()
+        }
         request.lineupImage?.let {
             ticketAppender.saveLineupImage(TicketLineup(ticket = ticket, imageUrl = it))
         }
-        request.price.map {
+        request.price.forEach {
             ticketAppender.saveTicketPrice(TicketPrice(ticket = ticket, type = it.type, price = it.price))
         }
 
@@ -409,7 +457,7 @@ class AdminService(
             ticketAppender.saveLineupImage(TicketLineup(ticket = ticket, imageUrl = request.lineupImage!!))
         }
 
-        request.price.map {
+        request.price.forEach {
             ticketAppender.saveTicketPrice(TicketPrice(ticket = ticket, type = it.type, price = it.price))
         }
 
@@ -418,7 +466,7 @@ class AdminService(
                 TicketEventSchedule(ticket = ticket, day = it.day, time = it.time)
             )
         }.sortedBy { it.time }.sortedBy { it.day }
-        val ticketSaleScheduleList = request.ticketSaleUrls.map {
+        val ticketSaleScheduleList = request.ticketSaleUrls.flatMap {
             val ticketSaleUrl = ticketAppender.saveTicketSaleUrl(
                 TicketSaleUrl(
                     ticket = ticket, ticketProvider = it.ticketProvider, url = it.url, isDirectUrl = it.isDirectUrl
@@ -431,7 +479,7 @@ class AdminService(
                     )
                 )
             }
-        }.flatten()
+        }
 
         val ticketSaleSchedules =
             ticketSaleScheduleList.sortedBy { it.time }.sortedBy { it.day }.map { Triple(it.type, it.day, it.time) }
@@ -521,23 +569,30 @@ class AdminService(
         ticketCacheAppender.saveTicketCache(ticketCache)
     }
 
-    @Transactional
-    fun createTicketSaleScheduleBuffer(request: AddTicketSaleScheduleRequest, ticketSaleUrlId: Long) {
-        val ticketId = ticketReader.findTicketSaleUrlById(ticketSaleUrlId).ticket.id
-        val ticketSaleBuffer = TicketSaleBuffer(
-            ticketId = ticketId,
-            ticketSaleUrlId = ticketSaleUrlId,
-            dateTime = LocalDateTime.of(request.day, request.time),
-            type = request.type
-        )
-        ticketBufferAppender.saveTicketSaleBuffer(ticketSaleBuffer)
-    }
+    private fun saveNotificationBuffer(
+        previous: TicketCache,
+        savedTicket: TicketResponse,
+        notifySale: Boolean,
+        notifyArtist: Boolean
+    ) {
+        val saleDateTimes = savedTicket.ticketSaleSchedules
+            .map { (_, day, time) -> LocalDateTime.of(day, time) }.distinct()
+        val artistIds = savedTicket.ticketArtists.map { it.artist.id }
 
-    @Transactional
-    fun createTicketArtistBuffer(request: AddTicketArtistsRequest, ticketId: Long) {
-        request.artists.map {
-            val ticketArtistBuffer = TicketArtistBuffer(ticketId = ticketId, artistId = it.artistId)
-            ticketBufferAppender.saveTicketArtistBuffer(ticketArtistBuffer)
+        ticketBufferRemover.deleteTicketSaleBufferNotIn(previous.ticketId, saleDateTimes)
+        ticketBufferRemover.deleteTicketArtistBufferNotIn(previous.ticketId, artistIds)
+
+        if (notifySale) {
+            (saleDateTimes - previous.ticketSaleSchedules.map { it.dateTime }.toSet()).forEach {
+                ticketBufferAppender.saveTicketSaleBuffer(TicketSaleBuffer(ticketId = previous.ticketId, dateTime = it))
+            }
+        }
+        if (notifyArtist) {
+            (artistIds - previous.artists.map { it.artistId }.toSet()).forEach {
+                ticketBufferAppender.saveTicketArtistBuffer(
+                    TicketArtistBuffer(ticketId = previous.ticketId, artistId = it)
+                )
+            }
         }
     }
 
@@ -609,8 +664,52 @@ class AdminService(
     @Transactional
     fun deleteTicket(ticketId: Long) {
         ticketBufferRemover.deleteByTicketId(ticketId)
+        ticketBufferRemover.deleteNotificationBufferByTicketId(ticketId)
         ticketCacheRemover.deleteByTicketId(ticketId)
         ticketRemover.deleteByTicketId(ticketId)
+    }
+
+    // 예약된 알림
+    fun getReservedNotifications(): List<ReservedNotificationResponse> {
+        val now = LocalDateTime.now()
+        val saleNotifications = ticketBufferReader.findAllTicketSaleBuffer().groupBy { it.ticketId }
+            .mapNotNull { (ticketId, ticketSaleBuffers) ->
+                val ticket = ticketCacheReader.findByTicketId(ticketId) ?: return@mapNotNull null
+                val dateTimes = ticketSaleBuffers.map { it.dateTime }.filter { it.isAfter(now) }
+
+                ReservedNotificationResponse(
+                    ticketId = ticketId,
+                    artistId = null,
+                    title = ticket.title,
+                    contents = ticket.ticketSaleSchedules.filter { it.dateTime in dateTimes }
+                        .sortedBy { it.dateTime }
+                        .map {
+                            val openDate =
+                                DateUtil.dateTimeToString(it.dateTime.toLocalDate(), it.dateTime.toLocalTime())
+                            "${it.type}: $openDate"
+                        }.distinct()
+                )
+            }.filter { it.contents.isNotEmpty() }
+        val artistNotifications = ticketBufferReader.findAllTicketArtistBuffer().mapNotNull { ticketArtistBuffer ->
+            val ticket = ticketCacheReader.findByTicketId(ticketArtistBuffer.ticketId) ?: return@mapNotNull null
+            val artist = ticket.artists.find { it.artistId == ticketArtistBuffer.artistId } ?: return@mapNotNull null
+
+            ReservedNotificationResponse(
+                ticketId = ticket.ticketId,
+                artistId = artist.artistId,
+                title = ticket.title,
+                contents = listOf(artist.name)
+            )
+        }
+        return saleNotifications + artistNotifications
+    }
+
+    fun cancelNotifications(requests: List<CancelNotificationRequest>) {
+        val deletedCounts = requests.map { (ticketId, artistId) ->
+            if (artistId == null) ticketBufferRemover.deleteTicketSaleBuffer(ticketId)
+            else ticketBufferRemover.deleteTicketArtistBuffer(ticketId, artistId)
+        }
+        if (deletedCounts.any { it == 0L }) throw TicketException.ReservedNotificationNotFoundException()
     }
 
     // 아티스트DB
@@ -660,20 +759,144 @@ class AdminService(
             CreateTicketRequest.Artist(
                 artistId = artist.id,
                 name = "**${artist.name}** ${artist.subName ?: ""} ${artist.nickname ?: ""}",
+                imageUrl = artist.imageUrl,
             )
         }
     }
 
-    fun crawlingArtist(query: String): CrawlArtistRequest {
-        val artist = artistCrawlingClient.profileCrawling(query)
-        return artist
+    fun crawlingArtist(query: String): CrawlArtistResponse {
+        val (profiles, members) = artistCrawlingClient.crawling(query)
+        val group = profiles.firstOrNull()?.takeIf { members.isNotEmpty() }?.let { matchGroup(it, members) }
+
+        return CrawlArtistResponse(profiles = profiles, group = group)
     }
 
-    fun fetchTicketArtist(text: String): List<CreateTicketRequest.Artist> {
-        val artistList =
-            artistReader.findAll().map { "${it.id} ${it.name} ${it.subName ?: ""} ${it.nickname ?: ""} " }.toString()
-        return ticketAiClient.getArtists(text, artistList)
+    private fun matchGroup(profile: CrawlArtistRequest, members: List<CrawlGroupMember>): CrawlArtistResponse.Group {
+        val artists = artistReader.findAll()
+        val groupMembers = artistReader.findAllGroups()
+        val groupIds = groupMembers.map { it.groupId }.toSet()
+        val group = matchArtist(
+            crawled = ArtistTableDto(
+                artistId = 0,
+                name = profile.name,
+                subName = profile.subName.ifBlank { null },
+                nickname = profile.nickname.ifBlank { null },
+                imageUrl = profile.imageUrl.ifBlank { null }
+            ),
+            artists = artists
+        ) { it.id in groupIds }
+
+        val memberIds = groupMembers.filter { it.groupId == group.matched?.artistId }.map { it.memberId }.toSet()
+        val groupNames =
+            (listOf(profile.name) + profile.subName.split(",")).map { it.trim() }.filter { it.isNotBlank() }
+        val groupNamePattern =
+            Regex(
+                """(?<![\p{L}\p{N}])(${groupNames.joinToString("|") { Regex.escape(it) }})(?![\p{L}\p{N}])""",
+                RegexOption.IGNORE_CASE
+            )
+        val matchMember = { member: CrawlGroupMember ->
+            matchArtist(
+                crawled = ArtistTableDto(
+                    artistId = 0,
+                    name = member.name,
+                    subName = member.subName.ifBlank { null },
+                    nickname = "${profile.name} ${profile.subName}".trim(),
+                    imageUrl = member.imageUrl.ifBlank { null }
+                ),
+                artists = artists
+            ) { it.id in memberIds || groupNamePattern.containsMatchIn(it.nickname ?: "") }
+        }
+
+        var crawlable = true
+        return CrawlArtistResponse.Group(
+            artist = group,
+            members = members.map { member ->
+                val matchedMember = matchMember(member)
+                if (matchedMember.matched != null || !crawlable) return@map matchedMember
+
+                try {
+                    matchMember(artistCrawlingClient.memberCrawling(member))
+                } catch (_: IOException) {
+                    crawlable = false
+                    matchedMember
+                }
+            }
+        )
     }
+
+    private fun matchArtist(
+        crawled: ArtistTableDto,
+        artists: List<com.newket.infra.jpa.artist.entity.Artist>,
+        isSameArtist: (com.newket.infra.jpa.artist.entity.Artist) -> Boolean
+    ): CrawlArtistResponse.GroupArtist {
+        val toNames = { name: String, subName: String? ->
+            "$name,${subName ?: ""}".split(",", "/", "(", ")")
+                .map { value -> value.filter { it.isLetterOrDigit() }.lowercase() }
+                .filter { it.isNotBlank() }
+        }
+        val toImageFile = { imageUrl: String? -> imageUrl?.substringAfterLast("%2F")?.substringAfterLast("/") }
+        val crawledNames = toNames(crawled.name, crawled.subName).toSet()
+        val sameNameArtists =
+            artists.filter { artist -> toNames(artist.name, artist.subName).any { it in crawledNames } }
+        val matched = sameNameArtists.find(isSameArtist)
+            ?: sameNameArtists.find { crawled.imageUrl != null && toImageFile(it.imageUrl) == toImageFile(crawled.imageUrl) }
+
+        return CrawlArtistResponse.GroupArtist(
+            crawled = crawled,
+            matched = matched?.let { toArtistTableDto(it) },
+            candidates = if (matched == null) sameNameArtists.map { toArtistTableDto(it) } else emptyList()
+        )
+    }
+
+    fun suggestArtist(request: SuggestArtistRequest): SuggestArtistResponse {
+        val queries = when {
+            !request.query.isNullOrBlank() -> listOf(request.query)
+            request.genre == Genre.MUSICAL -> listOf("${request.name} 뮤지컬배우", request.name)
+            else -> listOf(request.name)
+        }
+        val crawled = queries.firstNotNullOfOrNull { query ->
+            artistCrawlingClient.profileCrawling(query).takeIf { it.isNotEmpty() }
+        } ?: emptyList()
+        val profile = crawled.firstOrNull()
+        val keywords = listOfNotNull(request.name, request.name.replace(" ", ""), profile?.name, profile?.subName)
+            .filter { it.isNotBlank() }
+            .distinct()
+        val candidates =
+            (artistReader.findAllByName(request.name) + keywords.flatMap { artistReader.searchByKeyword(it) })
+                .distinctBy { it.id }
+
+        return SuggestArtistResponse(
+            candidates = candidates.map { toArtistTableDto(it) },
+            crawled = crawled
+        )
+    }
+
+    @Transactional
+    fun createArtist(request: ArtistTableDto): ArtistTableDto {
+        val existingArtist = request.imageUrl?.let { imageUrl ->
+            artistReader.findAllByName(request.name).find { it.imageUrl == imageUrl }
+        }
+        val artist = existingArtist ?: artistAppender.saveAll(
+            listOf(
+                com.newket.infra.jpa.artist.entity.Artist(
+                    name = request.name,
+                    subName = request.subName,
+                    nickname = request.nickname,
+                    imageUrl = request.imageUrl
+                )
+            )
+        ).first()
+
+        return toArtistTableDto(artist)
+    }
+
+    private fun toArtistTableDto(artist: com.newket.infra.jpa.artist.entity.Artist) = ArtistTableDto(
+        artistId = artist.id,
+        name = artist.name,
+        subName = artist.subName,
+        nickname = artist.nickname,
+        imageUrl = artist.imageUrl
+    )
 
     fun getAllGroups(): List<GroupTableDto> {
         return artistReader.findAllGroups().map {
@@ -684,6 +907,21 @@ class AdminService(
             )
         }.sortedByDescending { it.id }
     }
+
+    @Transactional
+    fun createGroup(request: CreateGroupRequest): CreateGroupResponse {
+        val group = findOrCreateArtist(request.group)
+        val members = request.members.map { findOrCreateArtist(it) }.distinctBy { it.artistId }
+        val connectedIds = artistReader.findAllMembersByGroupId(group.artistId).map { it.id }.toSet()
+        val newMembers = members.filter { it.artistId !in connectedIds }
+
+        artistAppender.saveAllGroups(newMembers.map { GroupMember(groupId = group.artistId, memberId = it.artistId) })
+
+        return CreateGroupResponse(artists = listOf(group) + members, connectedCount = newMembers.size)
+    }
+
+    private fun findOrCreateArtist(artist: ArtistTableDto): ArtistTableDto =
+        if (artist.artistId == 0L) createArtist(artist) else toArtistTableDto(artistReader.findById(artist.artistId))
 
     @Transactional
     fun putAllGroups(groupList: List<GroupTableDto>) {
@@ -751,6 +989,37 @@ class AdminService(
                 url = it.url
             )
         }
+    }
+
+    fun suggestPlace(name: String): SuggestPlaceResponse {
+        val nameWithoutNote = name.replace(Regex("""\(.*?\)"""), "").trim()
+        val crawled = listOf(name, nameWithoutNote).filter { it.isNotBlank() }.distinct()
+            .firstNotNullOfOrNull { query -> placeCrawlingClient.searchPlaces(query).takeIf { it.isNotEmpty() } }
+            ?: emptyList()
+        val candidates =
+            buildList {
+                addAll(listOf(name, nameWithoutNote))
+                crawled.mapTo(this) { it.name }
+                add(nameWithoutNote.substringBefore(" "))
+            }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .flatMap { placeReader.findByPlaceNameContaining(it) }
+                .distinctBy { it.id }
+
+        return SuggestPlaceResponse(
+            candidates = candidates.take(5).map { PlaceTableDto(id = it.id, placeName = it.placeName, url = it.url) },
+            crawled = crawled.take(5)
+        )
+    }
+
+    @Transactional
+    fun createPlace(request: PlaceTableDto): PlaceTableDto {
+        val place = placeReader.findByPlaceNameContaining(request.placeName)
+            .find { it.placeName.equals(request.placeName, ignoreCase = true) }
+            ?: placeAppender.save(Place(placeName = request.placeName, url = request.url))
+
+        return PlaceTableDto(id = place.id, placeName = place.placeName, url = place.url)
     }
 
     // s3

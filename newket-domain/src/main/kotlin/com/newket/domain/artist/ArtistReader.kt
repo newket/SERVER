@@ -29,6 +29,8 @@ class ArtistReader(
     fun findById(artistId: Long): Artist =
         artistRepository.findById(artistId).orElseThrow { ArtistException.ArtistNotFoundException() }
 
+    fun findAllByName(name: String): List<Artist> = artistRepository.findAllByName(name)
+
     fun findAllFavoriteArtistsByArtistId(artistId: Long) = artistNotificationRepository.findAllByArtistId(artistId)
 
     fun findAllGroups() = groupMemberRepository.findAll()

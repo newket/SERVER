@@ -1,11 +1,13 @@
 package com.newket.scheduler.fcm
 
+import com.newket.core.util.DateUtil
 import com.newket.domain.artist.ArtistReader
 import com.newket.domain.notification.NotificationAppender
 import com.newket.domain.notification.NotificationReader
 import com.newket.domain.ticket.TicketReader
 import com.newket.domain.user.UserReader
 import com.newket.infra.jpa.notifiacation.entity.Notification
+import com.newket.infra.jpa.ticket.entity.TicketSaleSchedule
 import com.newket.infra.jpa.ticket_artist.entity.TicketArtist
 import com.newket.scheduler.event.FcmNotificationEvent
 import org.springframework.context.ApplicationEventPublisher
@@ -25,31 +27,50 @@ class NotificationManager(
 ) {
 
     fun sendTicketNotification(ticketArtists: List<TicketArtist>) {
-        ticketArtists.map { ticketArtist ->
-            artistReader.findAllFavoriteArtistsByArtistId(ticketArtist.artist.id).map {
-                userReader.findUserDeviceByUserId(it.userId).map { user ->
-                    if (user.artistNotification) {
-                        // 1. 알림 DB 저장
-                        val notification = Notification(
-                            userId = user.userId,
-                            title = "${ticketArtist.artist.name}의 새 티켓 소식이 도착했어요!",
-                            content = "지금 눌러서 ${ticketArtist.ticket.title} 티켓을 확인해보세요!",
-                            isOpened = false
-                        ).run {
-                            notificationAppender.addNotification(this)
-                        }
-                        // 2. 트랜잭션 커밋 이후 FCM 전송 이벤트 발행
-                        eventPublisher.publishEvent(
-                            FcmNotificationEvent(
-                                token = user.token,
-                                title = notification.title,
-                                body = notification.content,
-                                ticketId = ticketArtist.ticket.id.toString(),
-                                notificationId = notification.id.toString()
-                            )
-                        )
-                    }
-                }
+        sendArtistNotification(findFollowers(ticketArtists)) {
+            "${it.artist.name}의 새 티켓 소식이 도착했어요!" to "지금 눌러서 ${it.ticket.title} 티켓을 확인해보세요!"
+        }
+    }
+
+    fun sendTicketSaleNotification(ticketArtists: List<TicketArtist>, ticketSaleSchedule: TicketSaleSchedule) {
+        val openDate = DateUtil.dateTimeToString(ticketSaleSchedule.day, ticketSaleSchedule.time)
+        sendArtistNotification(findFollowers(ticketArtists).distinctBy { (userId, _) -> userId }) {
+            "${it.artist.name}의 ${ticketSaleSchedule.type} 소식이 도착했어요!" to
+                    "$openDate 오픈! 지금 눌러서 ${it.ticket.title} 티켓을 확인해보세요!"
+        }
+    }
+
+    fun sendTicketArtistNotification(ticketArtists: List<TicketArtist>) {
+        sendArtistNotification(findFollowers(ticketArtists)) {
+            "${it.artist.name}의 라인업 추가 소식이 도착했어요!" to "지금 눌러서 ${it.ticket.title} 티켓을 확인해보세요!"
+        }
+    }
+
+    private fun findFollowers(ticketArtists: List<TicketArtist>) = ticketArtists.flatMap { ticketArtist ->
+        artistReader.findAllFavoriteArtistsByArtistId(ticketArtist.artist.id).map { it.userId to ticketArtist }
+    }
+
+    private fun sendArtistNotification(
+        followers: List<Pair<Long, TicketArtist>>,
+        message: (TicketArtist) -> Pair<String, String>
+    ) {
+        followers.forEach { (userId, ticketArtist) ->
+            val (title, content) = message(ticketArtist)
+            userReader.findUserDeviceByUserId(userId).filter { it.artistNotification }.forEach { user ->
+                // 1. 알림 DB 저장
+                val notification = notificationAppender.addNotification(
+                    Notification(userId = user.userId, title = title, content = content, isOpened = false)
+                )
+                // 2. 트랜잭션 커밋 이후 FCM 전송 이벤트 발행
+                eventPublisher.publishEvent(
+                    FcmNotificationEvent(
+                        token = user.token,
+                        title = notification.title,
+                        body = notification.content,
+                        ticketId = ticketArtist.ticket.id.toString(),
+                        notificationId = notification.id.toString()
+                    )
+                )
             }
         }
     }
@@ -67,7 +88,7 @@ class NotificationManager(
                                 val newNotification = Notification(
                                     userId = user.userId,
                                     title = "티켓 오픈 1시간 전이에요!",
-                                    content = "${ticket.title}의 ${schedule.first().type}가 1시간 뒤에 오픈돼요.",
+                                    content = "${ticket.title}의 ${schedule.first().type} 일정이 1시간 뒤에 시작돼요.",
                                     isOpened = false
                                 ).run {
                                     notificationAppender.addNotification(this)
@@ -100,7 +121,7 @@ class NotificationManager(
                                 val newNotification = Notification(
                                     userId = user.userId,
                                     title = "티켓 오픈 하루 전이에요!",
-                                    content = "${ticket.title}의 ${schedule.first().type}가 내일 오픈돼요.",
+                                    content = "${ticket.title}의 ${schedule.first().type} 일정이 내일 시작돼요.",
                                     isOpened = false
                                 ).run {
                                     notificationAppender.addNotification(this)
