@@ -103,10 +103,21 @@ class TicketCrawlingClient {
             mapOf("User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/118.0.0.0 Safari/537.36")
         val response = Jsoup.connect(url).headers(headers).get()
         val title = response.select("h1").firstOrNull()?.text()?.takeIf { it.isNotBlank() } ?: ""
-        val place = response.select(".lc_2").getOrNull(2)?.text() ?: ""
-        val period = response.select("dd[aria-labelledby=dates-label]")
-            .firstOrNull()
-            ?.text()
+        val place = response.select("dd[aria-labelledby=venue-label]").text()
+        val openPeriod = response
+            .select("section")
+            .firstOrNull {
+                it.selectFirst("h2")?.text() == "오픈예정 안내"
+            }
+            ?.select("p")
+            ?.map { it.text() }
+            ?.filter { it.contains(Regex("""공연\s*기간\s*:""")) }
+            ?.joinToString(" ")
+            ?.takeIf { it.isNotBlank() }
+        val period = openPeriod
+            ?: response.select("dd[aria-labelledby=dates-label]")
+                .firstOrNull()
+                ?.text()
             ?: ""
         val price = response
             .select("section")
@@ -248,40 +259,25 @@ class TicketCrawlingClient {
         val title = doc.selectFirst("p.tit_consert")?.text() ?: ""
         val scheduleElements = doc.select("dl.schedule_info dd")
 
-        var preTicketSaleDay = ""
-        var preTicketSaleTime = ""
-        var ticketSaleDay = ""
-        var ticketSaleTime = ""
-
         val datePattern = Pattern.compile("""(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일.*?(\d{2}:\d{2})""")
 
-        if (scheduleElements.isNotEmpty()) {
-            if (scheduleElements.size > 1) {
-                val preOpenText = scheduleElements[0].text()
-                val preMatcher = datePattern.matcher(preOpenText)
-                if (preMatcher.find()) {
-                    preTicketSaleDay = "${preMatcher.group(1)}-${preMatcher.group(2).padStart(2, '0')}-${
-                        preMatcher.group(3).padStart(2, '0')
-                    }"
-                    preTicketSaleTime = preMatcher.group(4)
-                }
+        val ticketSaleSchedules = mutableListOf<CreateTicketRequest.TicketSaleSchedule>()
 
-                val openText = scheduleElements[1].text()
-                val matcher = datePattern.matcher(openText)
-                if (matcher.find()) {
-                    ticketSaleDay =
-                        "${matcher.group(1)}-${matcher.group(2).padStart(2, '0')}-${matcher.group(3).padStart(2, '0')}"
-                    ticketSaleTime = matcher.group(4)
-                }
-            } else {
-                val openText = scheduleElements[0].text()
-                val matcher = datePattern.matcher(openText)
-                if (matcher.find()) {
-                    ticketSaleDay =
-                        "${matcher.group(1)}-${matcher.group(2).padStart(2, '0')}-${matcher.group(3).padStart(2, '0')}"
-                    ticketSaleTime = matcher.group(4)
-                }
-            }
+        for ((index, element) in scheduleElements.withIndex()) {
+            val matcher = datePattern.matcher(element.text())
+            if (!matcher.find()) continue
+
+            ticketSaleSchedules.add(
+                CreateTicketRequest.TicketSaleSchedule(
+                    day = LocalDate.of(matcher.group(1).toInt(), matcher.group(2).toInt(), matcher.group(3).toInt()),
+                    time = LocalTime.parse(matcher.group(4)),
+                    type = if (index == scheduleElements.lastIndex) {
+                        "일반예매"
+                    } else {
+                        "선예매"
+                    }
+                )
+            )
         }
 
         val imageUrl = doc.selectFirst("img[onerror='noImage(this, 130, 180)']")?.attr("src")
@@ -299,26 +295,7 @@ class TicketCrawlingClient {
                     ticketProvider = TicketProvider.MELON,
                     url = url,
                     isDirectUrl = false,
-                    ticketSaleSchedules = mutableListOf<CreateTicketRequest.TicketSaleSchedule>().apply {
-                        if (ticketSaleDay.isNotEmpty()) {
-                            add(
-                                CreateTicketRequest.TicketSaleSchedule(
-                                    day = LocalDate.parse(ticketSaleDay, DateTimeFormatter.ISO_DATE),
-                                    time = LocalTime.parse(ticketSaleTime, DateTimeFormatter.ofPattern("HH:mm")),
-                                    type = "일반예매"
-                                )
-                            )
-                        }
-                        if (preTicketSaleDay.isNotEmpty()) {
-                            add(
-                                CreateTicketRequest.TicketSaleSchedule(
-                                    day = LocalDate.parse(preTicketSaleDay, DateTimeFormatter.ISO_DATE),
-                                    time = LocalTime.parse(preTicketSaleTime, DateTimeFormatter.ofPattern("HH:mm")),
-                                    type = "선예매"
-                                )
-                            )
-                        }
-                    }
+                    ticketSaleSchedules = ticketSaleSchedules
                 )
             ),
             lineupImage = null,
