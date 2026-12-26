@@ -780,6 +780,48 @@ class AdminService(
         )
     }
 
+    fun suggestArtist(request: SuggestArtistRequest): SuggestArtistResponse {
+        val queries = when {
+            !request.query.isNullOrBlank() -> listOf(request.query)
+            request.genre == Genre.MUSICAL -> listOf("${request.name} 뮤지컬배우", request.name)
+            else -> listOf(request.name)
+        }
+        val crawled = queries.firstNotNullOfOrNull { query ->
+            artistCrawlingClient.profileCrawling(query).takeIf { it.isNotEmpty() }
+        } ?: emptyList()
+        val profile = crawled.firstOrNull()
+        val keywords = listOfNotNull(request.name, request.name.replace(" ", ""), profile?.name, profile?.subName)
+            .filter { it.isNotBlank() }
+            .distinct()
+        val candidates =
+            (artistReader.findAllByName(request.name) + keywords.flatMap { artistReader.searchByKeyword(it) })
+                .distinctBy { it.id }
+
+        return SuggestArtistResponse(
+            candidates = candidates.map { toArtistTableDto(it) },
+            crawled = crawled
+        )
+    }
+
+    @Transactional
+    fun createArtist(request: ArtistTableDto): ArtistTableDto {
+        val existingArtist = request.imageUrl?.let { imageUrl ->
+            artistReader.findAllByName(request.name).find { it.imageUrl == imageUrl }
+        }
+        val artist = existingArtist ?: artistAppender.saveAll(
+            listOf(
+                com.newket.infra.jpa.artist.entity.Artist(
+                    name = request.name,
+                    subName = request.subName,
+                    nickname = request.nickname,
+                    imageUrl = request.imageUrl
+                )
+            )
+        ).first()
+
+        return toArtistTableDto(artist)
+    }
+
     private fun toArtistTableDto(artist: com.newket.infra.jpa.artist.entity.Artist) = ArtistTableDto(
         artistId = artist.id,
         name = artist.name,

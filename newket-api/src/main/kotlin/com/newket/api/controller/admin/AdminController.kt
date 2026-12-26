@@ -112,10 +112,15 @@ class AdminController(private val adminService: AdminService) {
         return adminService.crawlingArtist(query)
     }
 
-//    @PostMapping(AdminApi.V1.ARTIST_FETCH)
-//    fun fetchArtists(@RequestBody request: TextDto): List<CreateTicketRequest.Artist> {
-//        return adminService.fetchTicketArtist(request.text)
-//    }
+    @PostMapping(AdminApi.V1.ARTIST_SUGGEST)
+    fun suggestArtist(@RequestBody request: SuggestArtistRequest): SuggestArtistResponse {
+        return adminService.suggestArtist(request)
+    }
+
+    @PostMapping(AdminApi.V1.ARTIST)
+    fun createArtist(@RequestBody request: ArtistTableDto): ArtistTableDto {
+        return adminService.createArtist(request)
+    }
 
     // 그룹DB
     @GetMapping(AdminApi.V1.GROUP)
