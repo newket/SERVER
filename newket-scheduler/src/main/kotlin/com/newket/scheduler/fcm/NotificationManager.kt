@@ -88,7 +88,7 @@ class NotificationManager(
                                 val newNotification = Notification(
                                     userId = user.userId,
                                     title = "티켓 오픈 1시간 전이에요!",
-                                    content = "${ticket.title}의 ${schedule.first().type}가 1시간 뒤에 오픈돼요.",
+                                    content = "${ticket.title}의 ${schedule.first().type} 일정이 1시간 뒤에 시작돼요.",
                                     isOpened = false
                                 ).run {
                                     notificationAppender.addNotification(this)
@@ -121,7 +121,7 @@ class NotificationManager(
                                 val newNotification = Notification(
                                     userId = user.userId,
                                     title = "티켓 오픈 하루 전이에요!",
-                                    content = "${ticket.title}의 ${schedule.first().type}가 내일 오픈돼요.",
+                                    content = "${ticket.title}의 ${schedule.first().type} 일정이 내일 시작돼요.",
                                     isOpened = false
                                 ).run {
                                     notificationAppender.addNotification(this)
