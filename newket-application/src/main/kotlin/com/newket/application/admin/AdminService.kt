@@ -12,6 +12,7 @@ import com.newket.domain.artist.ArtistAppender
 import com.newket.domain.artist.ArtistReader
 import com.newket.domain.artist.ArtistRemover
 import com.newket.domain.ticket.*
+import com.newket.domain.ticket.exception.TicketException
 import com.newket.domain.ticket_artist.TicketArtistAppender
 import com.newket.domain.ticket_artist.TicketArtistReader
 import com.newket.domain.ticket_buffer.TicketBufferAppender
@@ -660,6 +661,49 @@ class AdminService(
         ticketBufferRemover.deleteNotificationBufferByTicketId(ticketId)
         ticketCacheRemover.deleteByTicketId(ticketId)
         ticketRemover.deleteByTicketId(ticketId)
+    }
+
+    // 예약된 알림
+    fun getReservedNotifications(): List<ReservedNotificationResponse> {
+        val now = LocalDateTime.now()
+        val saleNotifications = ticketBufferReader.findAllTicketSaleBuffer().groupBy { it.ticketId }
+            .mapNotNull { (ticketId, ticketSaleBuffers) ->
+                val ticket = ticketCacheReader.findByTicketId(ticketId) ?: return@mapNotNull null
+                val dateTimes = ticketSaleBuffers.map { it.dateTime }.filter { it.isAfter(now) }
+
+                ReservedNotificationResponse(
+                    ticketId = ticketId,
+                    artistId = null,
+                    title = ticket.title,
+                    contents = ticket.ticketSaleSchedules.filter { it.dateTime in dateTimes }
+                        .sortedBy { it.dateTime }
+                        .map {
+                            val openDate =
+                                DateUtil.dateTimeToString(it.dateTime.toLocalDate(), it.dateTime.toLocalTime())
+                            "${it.type}: $openDate"
+                        }.distinct()
+                )
+            }.filter { it.contents.isNotEmpty() }
+        val artistNotifications = ticketBufferReader.findAllTicketArtistBuffer().mapNotNull { ticketArtistBuffer ->
+            val ticket = ticketCacheReader.findByTicketId(ticketArtistBuffer.ticketId) ?: return@mapNotNull null
+            val artist = ticket.artists.find { it.artistId == ticketArtistBuffer.artistId } ?: return@mapNotNull null
+
+            ReservedNotificationResponse(
+                ticketId = ticket.ticketId,
+                artistId = artist.artistId,
+                title = ticket.title,
+                contents = listOf(artist.name)
+            )
+        }
+        return saleNotifications + artistNotifications
+    }
+
+    fun cancelNotifications(requests: List<CancelNotificationRequest>) {
+        val deletedCounts = requests.map { (ticketId, artistId) ->
+            if (artistId == null) ticketBufferRemover.deleteTicketSaleBuffer(ticketId)
+            else ticketBufferRemover.deleteTicketArtistBuffer(ticketId, artistId)
+        }
+        if (deletedCounts.any { it == 0L }) throw TicketException.ReservedNotificationNotFoundException()
     }
 
     // 아티스트DB

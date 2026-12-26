@@ -86,6 +86,17 @@ class AdminController(private val adminService: AdminService) {
         return adminService.deleteTicket(ticketId)
     }
 
+    // 예약된 알림
+    @GetMapping(AdminApi.V1.NOTIFICATION)
+    fun getReservedNotifications(): List<ReservedNotificationResponse> {
+        return adminService.getReservedNotifications()
+    }
+
+    @PostMapping(AdminApi.V1.NOTIFICATION_CANCEL)
+    fun cancelNotifications(@RequestBody request: List<CancelNotificationRequest>) {
+        return adminService.cancelNotifications(request)
+    }
+
     // 아티스트DB
     @GetMapping(AdminApi.V1.ARTIST)
     fun getAllArtists(): List<ArtistTableDto> {

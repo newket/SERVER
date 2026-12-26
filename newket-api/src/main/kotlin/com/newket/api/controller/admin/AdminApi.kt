@@ -18,6 +18,9 @@ object AdminApi {
         const val TICKET_FETCH_MUSICAL = "${TICKET_MUSICAL}/fetch"
         const val TICKET_MUSICAL_DETAIL = "${TICKET_MUSICAL}/{ticketId}"
 
+        const val NOTIFICATION = "${BASE_URL}/notification"
+        const val NOTIFICATION_CANCEL = "${NOTIFICATION}/cancel"
+
         const val ARTIST = "${BASE_URL}/artist"
         const val ARTIST_SEARCH = "${ARTIST}/search"
         const val ARTIST_CRAWLING = "${ARTIST}/crawl"

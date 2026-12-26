@@ -25,6 +25,11 @@ class TicketBufferRemover(
         ticketArtistBufferRepository.deleteAllByTicketId(ticketId)
     }
 
+    fun deleteTicketSaleBuffer(ticketId: Long) = ticketSaleBufferRepository.deleteAllByTicketId(ticketId)
+
+    fun deleteTicketArtistBuffer(ticketId: Long, artistId: Long) =
+        ticketArtistBufferRepository.deleteAllByTicketIdAndArtistId(ticketId, artistId)
+
     fun deleteTicketSaleBufferNotIn(ticketId: Long, dateTimes: List<LocalDateTime>) =
         ticketSaleBufferRepository.deleteAllByTicketIdAndDateTimeNotIn(ticketId, dateTimes)
 

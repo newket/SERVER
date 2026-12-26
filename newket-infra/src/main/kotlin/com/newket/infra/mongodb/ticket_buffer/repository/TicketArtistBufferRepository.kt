@@ -6,5 +6,7 @@ import org.springframework.data.mongodb.repository.MongoRepository
 interface TicketArtistBufferRepository : MongoRepository<TicketArtistBuffer, Long> {
     fun deleteAllByTicketId(ticketId: Long)
 
+    fun deleteAllByTicketIdAndArtistId(ticketId: Long, artistId: Long): Long
+
     fun deleteAllByTicketIdAndArtistIdNotIn(ticketId: Long, artistIds: List<Long>)
 }
