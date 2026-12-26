@@ -154,6 +154,16 @@ class AdminController(private val adminService: AdminService) {
         return adminService.searchPlace(request.text)
     }
 
+    @PostMapping(AdminApi.V1.PLACE_SUGGEST)
+    fun suggestPlace(@RequestBody request: TextDto): SuggestPlaceResponse {
+        return adminService.suggestPlace(request.text)
+    }
+
+    @PostMapping(AdminApi.V1.PLACE)
+    fun createPlace(@RequestBody request: PlaceTableDto): PlaceTableDto {
+        return adminService.createPlace(request)
+    }
+
     //S3
     @PostMapping(AdminApi.V1.S3)
     fun uploadFile(@RequestParam file: MultipartFile): String {

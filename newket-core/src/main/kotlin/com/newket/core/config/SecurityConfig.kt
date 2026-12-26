@@ -71,6 +71,7 @@ class SecurityConfig(
                     .requestMatchers(HttpMethod.PUT, "/api/v1/admins/artist").hasRole("ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/v1/admins/group").hasRole("ADMIN")
                     .requestMatchers(HttpMethod.PUT, "/api/v1/admins/group").hasRole("ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/api/v1/admins/place").hasRole("ADMIN")
                     .requestMatchers(HttpMethod.PUT, "/api/v1/admins/place").hasRole("ADMIN")
                     .requestMatchers("/api/v1/auth/login/KAKAO").permitAll()
                     .anyRequest().permitAll()

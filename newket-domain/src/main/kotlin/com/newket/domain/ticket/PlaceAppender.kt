@@ -9,4 +9,6 @@ class PlaceAppender(private val placeRepository: PlaceRepository) {
     fun saveAll(placeList: List<Place>) {
         placeRepository.saveAll(placeList)
     }
+
+    fun save(place: Place): Place = placeRepository.save(place)
 }

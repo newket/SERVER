@@ -29,6 +29,7 @@ object AdminApi {
 
         const val PLACE = "${BASE_URL}/place"
         const val PLACE_SEARCH = "${PLACE}/search"
+        const val PLACE_SUGGEST = "${PLACE}/suggest"
 
         const val S3 = "${BASE_URL}/s3"
     }

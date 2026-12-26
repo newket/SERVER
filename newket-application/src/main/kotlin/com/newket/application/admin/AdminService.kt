@@ -70,6 +70,7 @@ class AdminService(
     private val ticketArtistReader: TicketArtistReader,
     private val placeRemover: PlaceRemover,
     private val artistCrawlingClient: ArtistCrawlingClient,
+    private val placeCrawlingClient: PlaceCrawlingClient,
     private val adminSessionAuthService: AdminSessionAuthService,
 ) {
     @Transactional
@@ -921,6 +922,37 @@ class AdminService(
                 url = it.url
             )
         }
+    }
+
+    fun suggestPlace(name: String): SuggestPlaceResponse {
+        val nameWithoutNote = name.replace(Regex("""\(.*?\)"""), "").trim()
+        val crawled = listOf(name, nameWithoutNote).filter { it.isNotBlank() }.distinct()
+            .firstNotNullOfOrNull { query -> placeCrawlingClient.searchPlaces(query).takeIf { it.isNotEmpty() } }
+            ?: emptyList()
+        val candidates =
+            buildList {
+                addAll(listOf(name, nameWithoutNote))
+                crawled.mapTo(this) { it.name }
+                add(nameWithoutNote.substringBefore(" "))
+            }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .flatMap { placeReader.findByPlaceNameContaining(it) }
+                .distinctBy { it.id }
+
+        return SuggestPlaceResponse(
+            candidates = candidates.take(5).map { PlaceTableDto(id = it.id, placeName = it.placeName, url = it.url) },
+            crawled = crawled.take(5)
+        )
+    }
+
+    @Transactional
+    fun createPlace(request: PlaceTableDto): PlaceTableDto {
+        val place = placeReader.findByPlaceNameContaining(request.placeName)
+            .find { it.placeName.equals(request.placeName, ignoreCase = true) }
+            ?: placeAppender.save(Place(placeName = request.placeName, url = request.url))
+
+        return PlaceTableDto(id = place.id, placeName = place.placeName, url = place.url)
     }
 
     // s3
