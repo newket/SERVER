@@ -412,7 +412,7 @@ class AdminService(
                 TicketEventSchedule(ticket = ticket, day = it.day, time = it.time)
             )
         }.sortedBy { it.time }.sortedBy { it.day }
-        val ticketSaleScheduleList = request.ticketSaleUrls.map {
+        val ticketSaleScheduleList = request.ticketSaleUrls.flatMap {
             val ticketSaleUrl = ticketAppender.saveTicketSaleUrl(
                 TicketSaleUrl(
                     ticket = ticket, ticketProvider = it.ticketProvider, url = it.url, isDirectUrl = it.isDirectUrl
@@ -425,11 +425,11 @@ class AdminService(
                     )
                 )
             }
-        }.flatten()
+        }
         request.lineupImage?.let {
             ticketAppender.saveLineupImage(TicketLineup(ticket = ticket, imageUrl = it))
         }
-        request.price.map {
+        request.price.forEach {
             ticketAppender.saveTicketPrice(TicketPrice(ticket = ticket, type = it.type, price = it.price))
         }
 
@@ -457,7 +457,7 @@ class AdminService(
             ticketAppender.saveLineupImage(TicketLineup(ticket = ticket, imageUrl = request.lineupImage!!))
         }
 
-        request.price.map {
+        request.price.forEach {
             ticketAppender.saveTicketPrice(TicketPrice(ticket = ticket, type = it.type, price = it.price))
         }
 
@@ -466,7 +466,7 @@ class AdminService(
                 TicketEventSchedule(ticket = ticket, day = it.day, time = it.time)
             )
         }.sortedBy { it.time }.sortedBy { it.day }
-        val ticketSaleScheduleList = request.ticketSaleUrls.map {
+        val ticketSaleScheduleList = request.ticketSaleUrls.flatMap {
             val ticketSaleUrl = ticketAppender.saveTicketSaleUrl(
                 TicketSaleUrl(
                     ticket = ticket, ticketProvider = it.ticketProvider, url = it.url, isDirectUrl = it.isDirectUrl
@@ -479,7 +479,7 @@ class AdminService(
                     )
                 )
             }
-        }.flatten()
+        }
 
         val ticketSaleSchedules =
             ticketSaleScheduleList.sortedBy { it.time }.sortedBy { it.day }.map { Triple(it.type, it.day, it.time) }
