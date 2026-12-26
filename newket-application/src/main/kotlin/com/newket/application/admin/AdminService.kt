@@ -35,6 +35,7 @@ import com.newket.infra.mongodb.ticket_cache.entity.TicketCache
 import com.newket.infra.mongodb.ticket_cache.entity.TicketEventSchedule
 import com.newket.infra.mongodb.ticket_cache.entity.TicketSaleSchedule
 import jakarta.servlet.http.HttpServletRequest
+import jakarta.servlet.http.HttpServletResponse
 import kotlinx.coroutines.*
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -75,19 +76,24 @@ class AdminService(
     private val adminSessionAuthService: AdminSessionAuthService,
 ) {
     @Transactional
-    fun login(request: AdminLoginRequest, httpRequest: HttpServletRequest): AdminLoginResponse {
+    fun login(
+        request: AdminLoginRequest,
+        httpRequest: HttpServletRequest,
+        httpResponse: HttpServletResponse
+    ): AdminLoginResponse {
         val adminUserInfo = adminSessionAuthService.login(
             username = request.username,
             password = request.password,
-            request = httpRequest
+            request = httpRequest,
+            response = httpResponse
         )
         return AdminLoginResponse(
             name = adminUserInfo.name
         )
     }
 
-    fun logout(httpRequest: HttpServletRequest) {
-        adminSessionAuthService.logout(httpRequest)
+    fun logout(httpRequest: HttpServletRequest, httpResponse: HttpServletResponse) {
+        adminSessionAuthService.logout(httpRequest, httpResponse)
     }
 
     suspend fun fetchTicket(request: FetchTicketRequest): CreateTicketRequest = withContext(Dispatchers.IO) {

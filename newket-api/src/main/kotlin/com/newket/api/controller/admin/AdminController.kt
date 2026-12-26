@@ -6,19 +6,24 @@ import com.newket.client.crawling.CreateMusicalRequest
 import com.newket.client.crawling.CreateTicketRequest
 import com.newket.infra.jpa.ticket.constant.Genre
 import jakarta.servlet.http.HttpServletRequest
+import jakarta.servlet.http.HttpServletResponse
 import org.springframework.web.bind.annotation.*
 import org.springframework.web.multipart.MultipartFile
 
 @RestController
 class AdminController(private val adminService: AdminService) {
     @PostMapping(AdminApi.V1.LOGIN)
-    fun login(@RequestBody request: AdminLoginRequest, httpRequest: HttpServletRequest): AdminLoginResponse {
-        return adminService.login(request, httpRequest)
+    fun login(
+        @RequestBody request: AdminLoginRequest,
+        httpRequest: HttpServletRequest,
+        httpResponse: HttpServletResponse
+    ): AdminLoginResponse {
+        return adminService.login(request, httpRequest, httpResponse)
     }
 
     @PostMapping(AdminApi.V1.LOGOUT)
-    fun logout(httpRequest: HttpServletRequest) {
-        return adminService.logout(httpRequest)
+    fun logout(httpRequest: HttpServletRequest, httpResponse: HttpServletResponse) {
+        return adminService.logout(httpRequest, httpResponse)
     }
 
     // 티켓 크롤링
