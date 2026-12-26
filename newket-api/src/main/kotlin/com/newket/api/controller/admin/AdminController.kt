@@ -24,13 +24,13 @@ class AdminController(private val adminService: AdminService) {
 
     // 티켓 크롤링
     @PostMapping(AdminApi.V1.TICKET_FETCH)
-    suspend fun fetchTicket(@RequestBody request: TextDto): CreateTicketRequest {
-        return adminService.fetchTicket(request.text)
+    suspend fun fetchTicket(@RequestBody request: FetchTicketRequest): CreateTicketRequest {
+        return adminService.fetchTicket(request)
     }
 
     @PostMapping(AdminApi.V1.TICKET_FETCH_MUSICAL)
-    suspend fun fetchMusical(@RequestBody request: TextDto): CreateMusicalRequest {
-        return adminService.fetchMusical(request.text)
+    suspend fun fetchMusical(@RequestBody request: FetchTicketRequest): CreateMusicalRequest {
+        return adminService.fetchMusical(request)
     }
 
     // 새 티켓 추가

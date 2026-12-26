@@ -9,6 +9,8 @@ import org.springframework.data.repository.query.Param
 interface ArtistRepository : JpaRepository<Artist, Long> {
     fun findByName(name: String): Artist?
 
+    fun findAllByName(name: String): List<Artist>
+
     @Query(
         """
         select a

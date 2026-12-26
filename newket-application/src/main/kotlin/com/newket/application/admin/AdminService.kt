@@ -3,10 +3,7 @@ package com.newket.application.admin
 import com.amazonaws.services.s3.AmazonS3Client
 import com.amazonaws.services.s3.model.ObjectMetadata
 import com.newket.application.admin.dto.*
-import com.newket.client.ai.ExtractedTicketInfo
 import com.newket.client.ai.TicketAiClient
-import com.newket.client.ai.TicketExtractionSource
-import com.newket.client.ai.TicketExtractionType
 import com.newket.client.crawling.*
 import com.newket.client.s3.S3Properties
 import com.newket.core.auth.admin.AdminSessionAuthService
@@ -37,10 +34,7 @@ import com.newket.infra.mongodb.ticket_cache.entity.TicketCache
 import com.newket.infra.mongodb.ticket_cache.entity.TicketEventSchedule
 import com.newket.infra.mongodb.ticket_cache.entity.TicketSaleSchedule
 import jakarta.servlet.http.HttpServletRequest
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.*
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.multipart.MultipartFile
@@ -48,6 +42,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.util.*
+import kotlin.time.Duration.Companion.milliseconds
 
 @Service
 @Transactional(readOnly = true)
@@ -92,37 +87,102 @@ class AdminService(
         adminSessionAuthService.logout(httpRequest)
     }
 
-    suspend fun fetchTicket(request: FetchTicketRequest): CreateTicketRequest {
-        val (crawled, extracted) = fetchAndExtract(request, TicketExtractionType.TICKET)
-        return extracted.toTicketRequest(crawled)
-    }
+    suspend fun fetchTicket(request: FetchTicketRequest): CreateTicketRequest = withContext(Dispatchers.IO) {
+        val (ticketInfo, ticketRaw, artistList, placeList) = fetchTicketData(request)
 
-    suspend fun fetchMusical(request: FetchTicketRequest): CreateMusicalRequest {
-        val (crawled, extracted) = fetchAndExtract(request, TicketExtractionType.MUSICAL)
-        return extracted.toMusicalRequest(crawled)
-    }
+        val extractedInfo = withTimeout((4 * 60 * 1000).milliseconds) {
+            ticketAiClient.extractInfo(
+                info = ticketRaw,
+                artistList = artistList,
+                placeList = placeList,
+                additionalInfo = request.additionalInfo,
+                ticketSaleUrls = ticketInfo.ticketSaleUrls
+            )
+        }
 
-    /** 링크를 크롤링한 뒤, 크롤링 원문과 추가 정보를 LLM에 함께 전달해 공연 정보를 추출한다. */
-    private suspend fun fetchAndExtract(
-        request: FetchTicketRequest,
-        type: TicketExtractionType
-    ): Pair<CreateTicketRequest, ExtractedTicketInfo> = withContext(Dispatchers.IO) {
-        val crawledDeferred = async { ticketCrawlingClient.fetchTicketInfo(request.url) }
-        val noticeDeferred = async { ticketCrawlingClient.fetchTicketRaw(request.url) }
-        val artistsDeferred = async { artistReader.findAll() }
-        val placeNamesDeferred = async { placeReader.findAll().map { it.placeName } }
-
-        val crawled = withTimeout(2 * 60 * 1000) { crawledDeferred.await() }
-        val source = TicketExtractionSource(
-            notice = withTimeout(2 * 60 * 1000) { noticeDeferred.await() },
-            additionalInfo = request.additionalInfo,
-            artists = artistsDeferred.await(),
-            placeNames = placeNamesDeferred.await()
+        ticketInfo.copy(
+            artists = extractedInfo.artists,
+            place = extractedInfo.place,
+            ticketEventSchedule = extractedInfo.ticketEventSchedule,
+            ticketSaleUrls = extractedInfo.ticketSaleUrls,
+            price = extractedInfo.price,
+            unmatchedArtists = extractedInfo.unmatchedArtists,
+            datesWithoutTime = extractedInfo.datesWithoutTime,
+            noticePlace = extractedInfo.noticePlace
         )
-
-        val extracted = withTimeout(4 * 60 * 1000) { ticketAiClient.extract(type, source) }
-        crawled to extracted
     }
+
+    suspend fun fetchMusical(request: FetchTicketRequest): CreateMusicalRequest = withContext(Dispatchers.IO) {
+        val (ticketInfo, ticketRaw, artistList, placeList) = fetchTicketData(request)
+
+        val extractedInfo = withTimeout((4 * 60 * 1000).milliseconds) {
+            ticketAiClient.extractMusicalInfo(
+                info = ticketRaw,
+                artistList = artistList,
+                placeList = placeList,
+                additionalInfo = request.additionalInfo,
+                ticketSaleUrls = ticketInfo.ticketSaleUrls
+            )
+        }
+
+        CreateMusicalRequest(
+            genre = Genre.MUSICAL,
+            artists = extractedInfo.artists,
+            place = extractedInfo.place,
+            title = ticketInfo.title,
+            imageUrl = ticketInfo.imageUrl,
+            ticketEventSchedule = extractedInfo.ticketEventSchedule,
+            ticketSaleUrls = extractedInfo.ticketSaleUrls,
+            lineupImage = ticketInfo.lineupImage,
+            price = extractedInfo.price,
+            unmatchedArtists = extractedInfo.unmatchedArtists,
+            datesWithoutTime = extractedInfo.datesWithoutTime,
+            noticePlace = extractedInfo.noticePlace
+        )
+    }
+
+    private suspend fun fetchTicketData(request: FetchTicketRequest): FetchTicketDataResult = coroutineScope {
+        val ticketInfoDeferred = async { ticketCrawlingClient.fetchTicketInfo(request.url) }
+        val ticketRawDeferred = async { ticketCrawlingClient.fetchTicketRaw(request.url) }
+        val artistsDeferred = async { artistReader.findAll() }
+        val placeDeferred = async {
+            placeReader.findAll().map { it.placeName }.toString()
+        }
+
+        val ticketInfo = withTimeout((2 * 60 * 1000).milliseconds) { ticketInfoDeferred.await() }
+        val ticketRaw = withTimeout((2 * 60 * 1000).milliseconds) { ticketRawDeferred.await() }
+        val info = "공연명: ${ticketInfo.title}\n$ticketRaw"
+        val artistList = findMentionedArtists(artistsDeferred.await(), "$info ${request.additionalInfo ?: ""}")
+            .map { "${it.id} ${it.name} ${it.subName ?: ""} ${it.nickname ?: ""}" }.toString()
+        val place = placeDeferred.await()
+
+        FetchTicketDataResult(ticketInfo, info, artistList, place)
+    }
+
+    private fun findMentionedArtists(
+        artists: List<com.newket.infra.jpa.artist.entity.Artist>,
+        text: String
+    ): List<com.newket.infra.jpa.artist.entity.Artist> {
+        val normalize = { value: String -> value.filter { it.isLetterOrDigit() }.lowercase() }
+        val toKeywords = { value: String -> value.split(",", "/", "(", ")").map(normalize).filter { it.isNotBlank() } }
+        val normalizedText = normalize(text)
+        val sharedNicknames = artists.flatMap { artist -> toKeywords(artist.nickname ?: "").distinct() }
+            .groupingBy { it }.eachCount()
+            .filterValues { it > 1 }.keys
+
+        return artists.filter { artist ->
+            val keywords = listOfNotNull(artist.name, artist.subName).flatMap(toKeywords) +
+                    (toKeywords(artist.nickname ?: "") - sharedNicknames)
+            keywords.any { it in normalizedText }
+        }
+    }
+
+    private data class FetchTicketDataResult(
+        val ticketInfo: CreateTicketRequest,
+        val ticketRaw: String,
+        val artistList: String,
+        val placeList: String
+    )
 
     //티켓 추가
     @Transactional
@@ -190,6 +250,7 @@ class AdminService(
                 CreateTicketRequest.Artist(
                     artistId = it.artist.id,
                     name = it.artist.name,
+                    imageUrl = it.artist.imageUrl,
                 )
             },
             place = ticket.place.placeName,
@@ -287,7 +348,8 @@ class AdminService(
                 CreateMusicalRequest.Artist(
                     artistId = it.artist.id,
                     name = it.artist.name,
-                    role = ticketArtistReader.findMusicalArtistByTicketArtistId(it.id)!!.role
+                    role = ticketArtistReader.findMusicalArtistByTicketArtistId(it.id)!!.role,
+                    imageUrl = it.artist.imageUrl
                 )
             },
             place = ticket.place.placeName,
@@ -628,6 +690,7 @@ class AdminService(
             CreateTicketRequest.Artist(
                 artistId = artist.id,
                 name = "**${artist.name}** ${artist.subName ?: ""} ${artist.nickname ?: ""}",
+                imageUrl = artist.imageUrl,
             )
         }
     }
