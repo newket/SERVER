@@ -28,8 +28,6 @@ class TicketAppender(
     fun saveTicketSaleSchedule(ticketSaleSchedule: TicketSaleSchedule) =
         ticketSaleScheduleRepository.save(ticketSaleSchedule)
 
-    fun saveTicketArtist(ticketArtist: TicketArtist) = ticketArtistRepository.save(ticketArtist)
-
     fun saveAllTicketArtist(ticketArtists: List<TicketArtist>) = ticketArtistRepository.saveAll(ticketArtists)
 
     fun saveLineupImage(lineupImage: TicketLineup) = ticketLineupRepository.save(lineupImage)

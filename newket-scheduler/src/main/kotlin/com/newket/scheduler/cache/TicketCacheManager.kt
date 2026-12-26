@@ -1,34 +1,28 @@
 package com.newket.scheduler.cache
 
-import com.newket.domain.artist.ArtistReader
-import com.newket.domain.ticket.TicketAppender
 import com.newket.domain.ticket.TicketReader
 import com.newket.domain.ticket_artist.TicketArtistReader
 import com.newket.domain.ticket_buffer.TicketBufferReader
 import com.newket.domain.ticket_buffer.TicketBufferRemover
 import com.newket.domain.ticket_cache.TicketCacheAppender
-import com.newket.domain.ticket_cache.TicketCacheModifier
+import com.newket.domain.ticket_cache.TicketCacheReader
 import com.newket.domain.ticket_cache.TicketCacheRemover
-import com.newket.infra.jpa.ticket.entity.TicketSaleSchedule
-import com.newket.infra.jpa.ticket_artist.entity.TicketArtist
-import com.newket.infra.mongodb.ticket_cache.entity.Artist
 import com.newket.infra.mongodb.ticket_cache.entity.TicketCache
 import com.newket.scheduler.fcm.NotificationManager
 import org.springframework.stereotype.Component
 import org.springframework.transaction.annotation.Transactional
+import java.time.LocalDateTime
 
 @Component
 class TicketCacheManager(
     private val notificationManager: NotificationManager,
     private val ticketArtistReader: TicketArtistReader,
     private val ticketCacheAppender: TicketCacheAppender,
+    private val ticketCacheReader: TicketCacheReader,
     private val ticketBufferReader: TicketBufferReader,
     private val ticketBufferRemover: TicketBufferRemover,
     private val ticketCacheRemover: TicketCacheRemover,
-    private val ticketAppender: TicketAppender,
     private val ticketReader: TicketReader,
-    private val ticketCacheModifier: TicketCacheModifier,
-    private val artistReader: ArtistReader,
 ) {
     @Transactional
     fun createTicketCacheAndSendArtistNotification() {
@@ -61,31 +55,19 @@ class TicketCacheManager(
 
     @Transactional
     fun updateTicketSaleAndSendArtistNotification() {
-        val ticketSaleBuffers = ticketBufferReader.findAllTicketSaleBuffer()
-
-        ticketSaleBuffers.forEach {
-            val ticketSaleUrl = ticketReader.findTicketSaleUrlById(it.ticketSaleUrlId)
-
-            // mySql
-            ticketAppender.saveTicketSaleSchedule(
-                TicketSaleSchedule(
-                    ticketSaleUrl = ticketSaleUrl,
-                    day = it.dateTime.toLocalDate(), time = it.dateTime.toLocalTime(), type = it.type
-                )
-            )
-
-            //mongo
-            ticketCacheModifier.updateTicketSaleSchedule(
-                it.ticketId, com.newket.infra.mongodb.ticket_cache.entity.TicketSaleSchedule(
-                    type = it.type,
-                    dateTime = it.dateTime
-                )
-            )
-        }
-        ticketSaleBuffers.map { it.ticketId }.distinct().forEach {
-            val ticketArtists = ticketArtistReader.findTicketArtistByTicketId(it)
-            notificationManager.sendTicketNotification(ticketArtists)
-        }
+        ticketBufferReader.findAllTicketSaleBuffer().groupBy { it.ticketId }
+            .filterKeys { ticketCacheReader.findByTicketId(it) != null }
+            .forEach { (ticketId, ticketSaleBuffers) ->
+                val dateTimes = ticketSaleBuffers.map { it.dateTime }.filter { it.isAfter(LocalDateTime.now()) }
+                ticketReader.findAllTicketSaleScheduleByTicketId(ticketId)
+                    .filter { LocalDateTime.of(it.day, it.time) in dateTimes }
+                    .minByOrNull { LocalDateTime.of(it.day, it.time) }
+                    ?.let {
+                        notificationManager.sendTicketSaleNotification(
+                            ticketArtistReader.findTicketArtistByTicketId(ticketId), it
+                        )
+                    }
+            }
 
         // deleteAllBuffer
         ticketBufferRemover.deleteAllTicketSaleBuffer()
@@ -93,23 +75,14 @@ class TicketCacheManager(
 
     @Transactional
     fun updateTicketArtistAndSendArtistNotification() {
-        val ticketArtistBuffers = ticketBufferReader.findAllTicketArtistBuffer()
-
-        val ticketArtists = ticketArtistBuffers.map {
-            val ticket = ticketReader.findTicketById(it.ticketId)
-            val artist = artistReader.findById(it.artistId)
-            val ticketArtist = TicketArtist(artist, ticket)
-
-            // mySql
-            ticketAppender.saveTicketArtist(ticketArtist)
-
-            //mongo
-            ticketCacheModifier.updateTicketArtist(
-                it.ticketId, Artist(artist.id, artist.name, artist.subName, artist.nickname)
-            )
-            ticketArtist
-        }
-        notificationManager.sendTicketNotification(ticketArtists)
+        ticketBufferReader.findAllTicketArtistBuffer().groupBy { it.ticketId }
+            .filterKeys { ticketCacheReader.findByTicketId(it) != null }
+            .forEach { (ticketId, ticketArtistBuffers) ->
+                val artistIds = ticketArtistBuffers.map { it.artistId }
+                notificationManager.sendTicketArtistNotification(
+                    ticketArtistReader.findTicketArtistByTicketId(ticketId).filter { it.artist.id in artistIds }
+                )
+            }
 
         // deleteAllBuffer
         ticketBufferRemover.deleteAllTicketArtistBuffer()

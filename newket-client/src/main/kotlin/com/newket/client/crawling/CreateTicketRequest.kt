@@ -18,6 +18,7 @@ data class CreateTicketRequest(
     val unmatchedArtists: List<UnmatchedArtist> = emptyList(),
     val datesWithoutTime: List<LocalDate> = emptyList(),
     val noticePlace: String? = null,
+    val isOnSale: Boolean = false
 ) {
     data class Artist(
         val artistId: Long,

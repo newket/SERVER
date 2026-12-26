@@ -13,17 +13,9 @@ data class TicketCache(
     val title: String,
     val customDate: String,
     val ticketEventSchedules: List<TicketEventSchedule>,
-    var ticketSaleSchedules: List<TicketSaleSchedule>,
-    var artists: List<Artist>,
-) : BaseTimeMongoEntity() {
-    fun updateTicketSaleSchedules(ticketSaleSchedules: List<TicketSaleSchedule>) {
-        this.ticketSaleSchedules = ticketSaleSchedules
-    }
-
-    fun updateArtists(artists: List<Artist>) {
-        this.artists = artists
-    }
-}
+    val ticketSaleSchedules: List<TicketSaleSchedule>,
+    val artists: List<Artist>,
+) : BaseTimeMongoEntity()
 
 data class TicketEventSchedule(
     val dateTime: LocalDateTime,

@@ -39,8 +39,13 @@ class AdminController(private val adminService: AdminService) {
     }
 
     @PutMapping(AdminApi.V1.TICKET_DETAIL)
-    fun updateTicket(@PathVariable ticketId: Long, @RequestBody createTicketRequest: CreateTicketRequest) {
-        return adminService.updateTicket(ticketId, createTicketRequest)
+    fun updateTicket(
+        @PathVariable ticketId: Long,
+        @RequestBody createTicketRequest: CreateTicketRequest,
+        @RequestParam(defaultValue = "false") notifySale: Boolean,
+        @RequestParam(defaultValue = "false") notifyArtist: Boolean
+    ) {
+        return adminService.updateTicket(ticketId, createTicketRequest, notifySale, notifyArtist)
     }
 
     @GetMapping(AdminApi.V1.TICKET_DETAIL)
@@ -54,29 +59,19 @@ class AdminController(private val adminService: AdminService) {
     }
 
     @PutMapping(AdminApi.V1.TICKET_MUSICAL_DETAIL)
-    fun updateMusical(@PathVariable ticketId: Long, @RequestBody createMusicalRequest: CreateMusicalRequest) {
-        return adminService.updateMusical(ticketId, createMusicalRequest)
+    fun updateMusical(
+        @PathVariable ticketId: Long,
+        @RequestBody createMusicalRequest: CreateMusicalRequest,
+        @RequestParam(defaultValue = "false") notifySale: Boolean,
+        @RequestParam(defaultValue = "false") notifyArtist: Boolean
+    ) {
+        return adminService.updateMusical(ticketId, createMusicalRequest, notifySale, notifyArtist)
     }
 
     @GetMapping(AdminApi.V1.TICKET_MUSICAL_DETAIL)
     fun getMusical(@PathVariable ticketId: Long): CreateMusicalRequest {
         return adminService.getMusical(ticketId)
     }
-
-    // 추가예매 추가
-//    @PostMapping(AdminApi.V1.TICKET_ADDITIONAL_SALE)
-//    fun createTicketSaleScheduleBuffer(
-//        @RequestBody request: AddTicketSaleScheduleRequest,
-//        @PathVariable ticketSaleUrlId: Long
-//    ) {
-//        return adminService.createTicketSaleScheduleBuffer(request, ticketSaleUrlId)
-//    }
-
-    // 아티스트 추가
-//    @PostMapping(AdminApi.V1.TICKET_ADDITIONAL_ARTIST)
-//    fun createTicketArtistBuffer(@RequestBody artists: AddTicketArtistsRequest, @PathVariable ticketId: Long) {
-//        return adminService.createTicketArtistBuffer(artists, ticketId)
-//    }
 
     @GetMapping(AdminApi.V1.TICKET_STATUS)
     fun getTickets(

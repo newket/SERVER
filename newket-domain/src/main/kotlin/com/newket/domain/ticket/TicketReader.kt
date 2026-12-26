@@ -5,7 +5,6 @@ import com.newket.infra.jpa.ticket.constant.Genre
 import com.newket.infra.jpa.ticket.entity.*
 import com.newket.infra.jpa.ticket.repository.*
 import com.newket.infra.jpa.ticket_artist.repository.TicketArtistRepository
-import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
 import java.time.LocalDate
 import java.time.LocalTime
@@ -18,7 +17,6 @@ class TicketReader(
     private val ticketArtistRepository: TicketArtistRepository,
     private val ticketPriceRepository: TicketPriceRepository,
     private val ticketEventScheduleRepository: TicketEventScheduleRepository,
-    private val ticketSaleUrlRepository: TicketSaleUrlRepository,
     private val ticketSaleScheduleRepository: TicketSaleScheduleRepository,
 ) {
     fun findTicketById(ticketId: Long): Ticket {
@@ -40,9 +38,6 @@ class TicketReader(
     }
 
     fun findAllPricesByTicketId(ticketId: Long) = ticketPriceRepository.findAllByTicketId(ticketId)
-
-    fun findTicketSaleUrlById(ticketSaleUrlId: Long): TicketSaleUrl =
-        ticketSaleUrlRepository.findByIdOrNull(ticketSaleUrlId) ?: throw TicketException.TicketNotFoundException()
 
     fun findAllEventSchedulesByTicketIds(ticketIds: List<Long>): List<TicketEventSchedule> =
         ticketEventScheduleRepository.findAllByTicketIdIn(ticketIds)

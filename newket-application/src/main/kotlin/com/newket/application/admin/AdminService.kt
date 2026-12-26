@@ -200,7 +200,7 @@ class AdminService(
     }
 
     @Transactional
-    fun updateTicket(ticketId: Long, request: CreateTicketRequest) {
+    fun updateTicket(ticketId: Long, request: CreateTicketRequest, notifySale: Boolean, notifyArtist: Boolean) {
         val ticket = ticketReader.findTicketById(ticketId)
 
         // 기존 데이터 삭제
@@ -224,6 +224,7 @@ class AdminService(
                 savedTicket.ticketSaleSchedules,
                 savedTicket.ticketArtists
             )
+            saveNotificationBuffer(existingCache, savedTicket, notifySale, notifyArtist)
         }
 
         // TicketBuffer에 해당 ticketId가 있는지 확인하고 있으면 삭제 후 추가
@@ -281,9 +282,15 @@ class AdminService(
             },
             lineupImage = ticketArtistReader.findLineUpByTicketId(ticketId)?.imageUrl,
             price = ticketReader.findAllPricesByTicketId(ticketId)
-                .map { CreateTicketRequest.Price(type = it.type, price = it.price) }
+                .map { CreateTicketRequest.Price(type = it.type, price = it.price) },
+            isOnSale = isOnSale(ticketId)
         )
     }
+
+    private fun isOnSale(ticketId: Long): Boolean =
+        ticketCacheReader.findByTicketId(ticketId)
+            ?.ticketEventSchedules.orEmpty()
+            .any { it.dateTime.isAfter(LocalDateTime.now()) }
 
     @Transactional
     fun createMusical(request: CreateMusicalRequest) {
@@ -298,7 +305,7 @@ class AdminService(
     }
 
     @Transactional
-    fun updateMusical(ticketId: Long, request: CreateMusicalRequest) {
+    fun updateMusical(ticketId: Long, request: CreateMusicalRequest, notifySale: Boolean, notifyArtist: Boolean) {
         val ticket = ticketReader.findTicketById(ticketId)
 
         // 기존 데이터 삭제
@@ -322,6 +329,7 @@ class AdminService(
                 musicalTicket.ticketSaleSchedules,
                 musicalTicket.ticketArtists
             )
+            saveNotificationBuffer(existingCache, musicalTicket, notifySale, notifyArtist)
         }
 
         // TicketBuffer에 해당 ticketId가 있는지 확인하고 있으면 삭제 후 추가
@@ -380,7 +388,8 @@ class AdminService(
             },
             lineupImage = ticketArtistReader.findLineUpByTicketId(ticketId)?.imageUrl,
             price = ticketReader.findAllPricesByTicketId(ticketId)
-                .map { CreateTicketRequest.Price(type = it.type, price = it.price) }
+                .map { CreateTicketRequest.Price(type = it.type, price = it.price) },
+            isOnSale = isOnSale(ticketId)
         )
     }
 
@@ -553,23 +562,30 @@ class AdminService(
         ticketCacheAppender.saveTicketCache(ticketCache)
     }
 
-    @Transactional
-    fun createTicketSaleScheduleBuffer(request: AddTicketSaleScheduleRequest, ticketSaleUrlId: Long) {
-        val ticketId = ticketReader.findTicketSaleUrlById(ticketSaleUrlId).ticket.id
-        val ticketSaleBuffer = TicketSaleBuffer(
-            ticketId = ticketId,
-            ticketSaleUrlId = ticketSaleUrlId,
-            dateTime = LocalDateTime.of(request.day, request.time),
-            type = request.type
-        )
-        ticketBufferAppender.saveTicketSaleBuffer(ticketSaleBuffer)
-    }
+    private fun saveNotificationBuffer(
+        previous: TicketCache,
+        savedTicket: TicketResponse,
+        notifySale: Boolean,
+        notifyArtist: Boolean
+    ) {
+        val saleDateTimes = savedTicket.ticketSaleSchedules
+            .map { (_, day, time) -> LocalDateTime.of(day, time) }.distinct()
+        val artistIds = savedTicket.ticketArtists.map { it.artist.id }
 
-    @Transactional
-    fun createTicketArtistBuffer(request: AddTicketArtistsRequest, ticketId: Long) {
-        request.artists.map {
-            val ticketArtistBuffer = TicketArtistBuffer(ticketId = ticketId, artistId = it.artistId)
-            ticketBufferAppender.saveTicketArtistBuffer(ticketArtistBuffer)
+        ticketBufferRemover.deleteTicketSaleBufferNotIn(previous.ticketId, saleDateTimes)
+        ticketBufferRemover.deleteTicketArtistBufferNotIn(previous.ticketId, artistIds)
+
+        if (notifySale) {
+            (saleDateTimes - previous.ticketSaleSchedules.map { it.dateTime }.toSet()).forEach {
+                ticketBufferAppender.saveTicketSaleBuffer(TicketSaleBuffer(ticketId = previous.ticketId, dateTime = it))
+            }
+        }
+        if (notifyArtist) {
+            (artistIds - previous.artists.map { it.artistId }.toSet()).forEach {
+                ticketBufferAppender.saveTicketArtistBuffer(
+                    TicketArtistBuffer(ticketId = previous.ticketId, artistId = it)
+                )
+            }
         }
     }
 
@@ -641,6 +657,7 @@ class AdminService(
     @Transactional
     fun deleteTicket(ticketId: Long) {
         ticketBufferRemover.deleteByTicketId(ticketId)
+        ticketBufferRemover.deleteNotificationBufferByTicketId(ticketId)
         ticketCacheRemover.deleteByTicketId(ticketId)
         ticketRemover.deleteByTicketId(ticketId)
     }
