@@ -128,6 +128,11 @@ class AdminController(private val adminService: AdminService) {
         return adminService.getAllGroups()
     }
 
+    @PostMapping(AdminApi.V1.GROUP)
+    fun createGroup(@RequestBody request: CreateGroupRequest): CreateGroupResponse {
+        return adminService.createGroup(request)
+    }
+
     @PutMapping(AdminApi.V1.GROUP)
     fun putAllGroups(@RequestBody request: List<GroupTableDto>) {
         return adminService.putAllGroups(request)

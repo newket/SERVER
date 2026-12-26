@@ -841,6 +841,21 @@ class AdminService(
     }
 
     @Transactional
+    fun createGroup(request: CreateGroupRequest): CreateGroupResponse {
+        val group = findOrCreateArtist(request.group)
+        val members = request.members.map { findOrCreateArtist(it) }.distinctBy { it.artistId }
+        val connectedIds = artistReader.findAllMembersByGroupId(group.artistId).map { it.id }.toSet()
+        val newMembers = members.filter { it.artistId !in connectedIds }
+
+        artistAppender.saveAllGroups(newMembers.map { GroupMember(groupId = group.artistId, memberId = it.artistId) })
+
+        return CreateGroupResponse(artists = listOf(group) + members, connectedCount = newMembers.size)
+    }
+
+    private fun findOrCreateArtist(artist: ArtistTableDto): ArtistTableDto =
+        if (artist.artistId == 0L) createArtist(artist) else toArtistTableDto(artistReader.findById(artist.artistId))
+
+    @Transactional
     fun putAllGroups(groupList: List<GroupTableDto>) {
         val existingGroups = artistReader.findAllGroups().associateBy { it.id }
         val incomingIds = groupList.mapNotNull { it.id.takeIf { id -> id != 0L } }.toSet()
