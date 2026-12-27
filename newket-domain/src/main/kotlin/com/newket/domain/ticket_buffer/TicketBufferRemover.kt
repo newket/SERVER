@@ -1,5 +1,7 @@
 package com.newket.domain.ticket_buffer
 
+import com.newket.infra.mongodb.ticket_buffer.entity.TicketArtistBuffer
+import com.newket.infra.mongodb.ticket_buffer.entity.TicketSaleBuffer
 import com.newket.infra.mongodb.ticket_buffer.repository.TicketArtistBufferRepository
 import com.newket.infra.mongodb.ticket_buffer.repository.TicketBufferRepository
 import com.newket.infra.mongodb.ticket_buffer.repository.TicketSaleBufferRepository
@@ -16,9 +18,11 @@ class TicketBufferRemover(
 
     fun deleteByTicketId(ticketId: Long) = ticketBufferRepository.deleteByTicketId(ticketId)
 
-    fun deleteAllTicketSaleBuffer() = ticketSaleBufferRepository.deleteAll()
+    fun deleteAllTicketSaleBuffer(ticketSaleBuffers: List<TicketSaleBuffer>) =
+        ticketSaleBufferRepository.deleteAll(ticketSaleBuffers)
 
-    fun deleteAllTicketArtistBuffer() = ticketArtistBufferRepository.deleteAll()
+    fun deleteAllTicketArtistBuffer(ticketArtistBuffers: List<TicketArtistBuffer>) =
+        ticketArtistBufferRepository.deleteAll(ticketArtistBuffers)
 
     fun deleteNotificationBufferByTicketId(ticketId: Long) {
         ticketSaleBufferRepository.deleteAllByTicketId(ticketId)

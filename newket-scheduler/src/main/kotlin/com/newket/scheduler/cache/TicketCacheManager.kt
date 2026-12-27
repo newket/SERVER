@@ -55,37 +55,39 @@ class TicketCacheManager(
 
     @Transactional
     fun updateTicketSaleAndSendArtistNotification() {
-        ticketBufferReader.findAllTicketSaleBuffer().groupBy { it.ticketId }
+        val ticketSaleBuffers = ticketBufferReader.findAllTicketSaleBuffer().groupBy { it.ticketId }
             .filterKeys { ticketCacheReader.findByTicketId(it) != null }
-            .forEach { (ticketId, ticketSaleBuffers) ->
-                val dateTimes = ticketSaleBuffers.map { it.dateTime }.filter { it.isAfter(LocalDateTime.now()) }
-                ticketReader.findAllTicketSaleScheduleByTicketId(ticketId)
-                    .filter { LocalDateTime.of(it.day, it.time) in dateTimes }
-                    .minByOrNull { LocalDateTime.of(it.day, it.time) }
-                    ?.let {
-                        notificationManager.sendTicketSaleNotification(
-                            ticketArtistReader.findTicketArtistByTicketId(ticketId), it
-                        )
-                    }
-            }
 
-        // deleteAllBuffer
-        ticketBufferRemover.deleteAllTicketSaleBuffer()
+        ticketSaleBuffers.forEach { (ticketId, buffers) ->
+            val dateTimes = buffers.map { it.dateTime }.filter { it.isAfter(LocalDateTime.now()) }
+            ticketReader.findAllTicketSaleScheduleByTicketId(ticketId)
+                .filter { LocalDateTime.of(it.day, it.time) in dateTimes }
+                .minByOrNull { LocalDateTime.of(it.day, it.time) }
+                ?.let {
+                    notificationManager.sendTicketSaleNotification(
+                        ticketArtistReader.findTicketArtistByTicketId(ticketId), it
+                    )
+                }
+        }
+
+        // delete processed buffer
+        ticketBufferRemover.deleteAllTicketSaleBuffer(ticketSaleBuffers.values.flatten())
     }
 
     @Transactional
     fun updateTicketArtistAndSendArtistNotification() {
-        ticketBufferReader.findAllTicketArtistBuffer().groupBy { it.ticketId }
+        val ticketArtistBuffers = ticketBufferReader.findAllTicketArtistBuffer().groupBy { it.ticketId }
             .filterKeys { ticketCacheReader.findByTicketId(it) != null }
-            .forEach { (ticketId, ticketArtistBuffers) ->
-                val artistIds = ticketArtistBuffers.map { it.artistId }
-                notificationManager.sendTicketArtistNotification(
-                    ticketArtistReader.findTicketArtistByTicketId(ticketId).filter { it.artist.id in artistIds }
-                )
-            }
 
-        // deleteAllBuffer
-        ticketBufferRemover.deleteAllTicketArtistBuffer()
+        ticketArtistBuffers.forEach { (ticketId, buffers) ->
+            val artistIds = buffers.map { it.artistId }
+            notificationManager.sendTicketArtistNotification(
+                ticketArtistReader.findTicketArtistByTicketId(ticketId).filter { it.artist.id in artistIds }
+            )
+        }
+
+        // delete processed buffer
+        ticketBufferRemover.deleteAllTicketArtistBuffer(ticketArtistBuffers.values.flatten())
     }
 
     @Transactional
