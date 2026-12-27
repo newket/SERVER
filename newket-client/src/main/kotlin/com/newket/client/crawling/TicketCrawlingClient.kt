@@ -193,8 +193,7 @@ class TicketCrawlingClient {
             if (matcher.find()) {
                 title = matcher.group(1)?.replace(" 티켓", "")?.replace(" 오픈", "")
                     ?.replace(" 안내", "")?.replace("티켓", "")
-                    ?.replace("오픈", "")?.replace("안내", "")
-                    ?.replace("마지막", "")?.replace(" 마지막", "")!!
+                    ?.replace("오픈", "")?.replace("안내", "")!!
                 break
             }
         }
