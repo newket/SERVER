@@ -10,8 +10,10 @@ class ArtistCrawlingClient {
     fun profileCrawling(query: String): List<CrawlArtistRequest> = crawling(query).profiles
 
     fun crawling(query: String): CrawlArtistResult {
-        val document =
-            getDocument("https://search.naver.com/search.naver?where=nexearch&sm=top_hty&fbm=0&ie=utf8&query=${query}&ackey=8xokta1v")
+        val document = getDocument(
+            "https://search.naver.com/search.naver?where=nexearch&sm=top_hty&fbm=0&ie=utf8&ackey=8xokta1v",
+            mapOf("query" to query)
+        )
 
         return CrawlArtistResult(profiles = toProfiles(document), members = toMembers(document))
     }
@@ -29,13 +31,14 @@ class ArtistCrawlingClient {
         )
     }
 
-    private fun getDocument(url: String): Document {
+    private fun getDocument(url: String, data: Map<String, String> = emptyMap()): Document {
         val userAgent =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
                     "AppleWebKit/537.36 (KHTML, like Gecko) " +
                     "Chrome/118.0.0.0 Safari/537.36"
 
         return Jsoup.connect(url)
+            .data(data)
             .userAgent(userAgent)
             .get()
     }
