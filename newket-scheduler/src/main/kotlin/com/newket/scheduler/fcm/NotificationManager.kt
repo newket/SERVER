@@ -1,6 +1,5 @@
 package com.newket.scheduler.fcm
 
-import com.newket.core.util.DateUtil
 import com.newket.domain.artist.ArtistReader
 import com.newket.domain.notification.NotificationAppender
 import com.newket.domain.notification.NotificationReader
@@ -33,16 +32,14 @@ class NotificationManager(
     }
 
     fun sendTicketSaleNotification(ticketArtists: List<TicketArtist>, ticketSaleSchedule: TicketSaleSchedule) {
-        val openDate = DateUtil.dateTimeToString(ticketSaleSchedule.day, ticketSaleSchedule.time)
         sendArtistNotification(findFollowers(ticketArtists).distinctBy { (userId, _) -> userId }) {
-            "${it.artist.name}의 ${ticketSaleSchedule.type} 소식이 도착했어요!" to
-                    "$openDate 오픈! 지금 눌러서 ${it.ticket.title} 티켓을 확인해보세요!"
+            "${it.artist.name}의 새 티켓 소식이 도착했어요!" to "지금 눌러서 ${it.ticket.title} 티켓을 확인해보세요!"
         }
     }
 
     fun sendTicketArtistNotification(ticketArtists: List<TicketArtist>) {
         sendArtistNotification(findFollowers(ticketArtists)) {
-            "${it.artist.name}의 라인업 추가 소식이 도착했어요!" to "지금 눌러서 ${it.ticket.title} 티켓을 확인해보세요!"
+            "${it.artist.name}의 새 티켓 소식이 도착했어요!" to "지금 눌러서 ${it.ticket.title} 티켓을 확인해보세요!"
         }
     }
 
