@@ -854,9 +854,13 @@ class AdminService(
             request.genre == Genre.MUSICAL -> listOf("${request.name} 뮤지컬배우", request.name)
             else -> listOf(request.name)
         }
-        val crawled = queries.firstNotNullOfOrNull { query ->
-            artistCrawlingClient.profileCrawling(query).takeIf { it.isNotEmpty() }
-        } ?: emptyList()
+        val crawled = try {
+            queries.firstNotNullOfOrNull { query ->
+                artistCrawlingClient.profileCrawling(query).takeIf { it.isNotEmpty() }
+            } ?: emptyList()
+        } catch (exception: IOException) {
+            emptyList()
+        }
         val profile = crawled.firstOrNull()
         val keywords = listOfNotNull(request.name, request.name.replace(" ", ""), profile?.name, profile?.subName)
             .filter { it.isNotBlank() }
@@ -993,9 +997,13 @@ class AdminService(
 
     fun suggestPlace(name: String): SuggestPlaceResponse {
         val nameWithoutNote = name.replace(Regex("""\(.*?\)"""), "").trim()
-        val crawled = listOf(name, nameWithoutNote).filter { it.isNotBlank() }.distinct()
-            .firstNotNullOfOrNull { query -> placeCrawlingClient.searchPlaces(query).takeIf { it.isNotEmpty() } }
-            ?: emptyList()
+        val crawled = try {
+            listOf(name, nameWithoutNote).filter { it.isNotBlank() }.distinct()
+                .firstNotNullOfOrNull { query -> placeCrawlingClient.searchPlaces(query).takeIf { it.isNotEmpty() } }
+                ?: emptyList()
+        } catch (exception: IOException) {
+            emptyList()
+        }
         val candidates =
             buildList {
                 addAll(listOf(name, nameWithoutNote))
