@@ -1,5 +1,6 @@
 package com.newket.client.crawling
 
+import com.newket.core.exception.DefaultException
 import com.newket.infra.jpa.ticket.constant.Genre
 import com.newket.infra.jpa.ticket.constant.TicketProvider
 import org.jsoup.Jsoup
@@ -13,23 +14,38 @@ import java.util.regex.Pattern
 @Component
 class TicketCrawlingClient {
     fun fetchTicketInfo(url: String): CreateTicketRequest {
-        return when {
-            url.contains("ticket.yes24.com", ignoreCase = true) -> fetchYes24TicketInfo(url)
-            url.contains("ticket.melon.com", ignoreCase = true) -> fetchMelonTicketInfo(url)
-            url.contains("ticketlink.co.kr", ignoreCase = true) -> fetchTicketlinkTicketInfo(url)
+        return when (findProvider(url)) {
+            TicketProvider.YES24 -> fetchYes24TicketInfo(url)
+            TicketProvider.MELON -> fetchMelonTicketInfo(url)
+            TicketProvider.TICKETLINK -> fetchTicketlinkTicketInfo(url)
             else -> fetchNolTicketInfo(url)
         }
     }
 
     fun fetchTicketRaw(url: String): String {
-        return when {
-            url.contains("yes24", ignoreCase = true) -> fetchYes24TicketRaw(url)
-            url.contains("melon", ignoreCase = true) -> fetchMelonTicketRaw(url)
-            url.contains("ticketlink", ignoreCase = true) -> fetchTicketlinkTicketRaw(url)
+        return when (findProvider(url)) {
+            TicketProvider.YES24 -> fetchYes24TicketRaw(url)
+            TicketProvider.MELON -> fetchMelonTicketRaw(url)
+            TicketProvider.TICKETLINK -> fetchTicketlinkTicketRaw(url)
             else -> fetchNolTicketRaw(url)
         }
     }
 
+    private fun findProvider(url: String): TicketProvider {
+        val host = runCatching { Jsoup.connect(url).request().url().host.lowercase() }.getOrNull()
+
+        return PROVIDER_HOSTS.entries.firstOrNull { ".$host".endsWith(".${it.key}") }?.value
+            ?: throw DefaultException.IllegalPropertyException("NOL티켓, yes24, 멜론티켓, 티켓링크 주소만 사용할 수 있습니다.")
+    }
+
+    companion object {
+        private val PROVIDER_HOSTS = mapOf(
+            "nol.yanolja.com" to TicketProvider.INTERPARK,
+            "ticket.yes24.com" to TicketProvider.YES24,
+            "ticket.melon.com" to TicketProvider.MELON,
+            "ticketlink.co.kr" to TicketProvider.TICKETLINK,
+        )
+    }
 
     private fun fetchNolTicketInfo(url: String): CreateTicketRequest {
         val headers =
