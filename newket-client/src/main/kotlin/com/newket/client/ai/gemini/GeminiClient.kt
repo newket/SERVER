@@ -4,9 +4,11 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import org.springframework.http.HttpEntity
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpMethod
+import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.converter.StringHttpMessageConverter
 import org.springframework.stereotype.Component
+import org.springframework.web.client.HttpStatusCodeException
 import org.springframework.web.client.RestTemplate
 import java.nio.charset.StandardCharsets
 
@@ -29,12 +31,20 @@ class GeminiClient(private val geminiProperties: GeminiProperties) {
 
         val objectMapper = ObjectMapper()
 
-        val result = callGemini(prompt, "gemini-3.5-flash-lite", restTemplate, headers, objectMapper)
-        if (result != null) {
-            return result
+        val exceptions = mutableListOf<GeminiException>()
+        for (modelName in listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")) {
+            try {
+                callGemini(prompt, modelName, restTemplate, headers, objectMapper)?.let { return it }
+            } catch (exception: GeminiException) {
+                exceptions.add(exception)
+            }
         }
 
-        return callGemini(prompt, "gemini-3.1-flash-lite", restTemplate, headers, objectMapper)
+        val exception = exceptions.lastOrNull { it !is GeminiException.QuotaExceededException }
+            ?: exceptions.lastOrNull()
+        exception?.let { throw it }
+
+        return null
     }
 
     private fun callGemini(
@@ -73,7 +83,23 @@ class GeminiClient(private val geminiProperties: GeminiProperties) {
             null
         } catch (e: Exception) {
             println("Gemini API Error [$modelName]: ${e.message}")
+            if (e is HttpStatusCodeException) {
+                toGeminiException(e, objectMapper)?.let { throw it }
+            }
             null
+        }
+    }
+
+    private fun toGeminiException(e: HttpStatusCodeException, objectMapper: ObjectMapper): GeminiException? {
+        val error = runCatching { objectMapper.readTree(e.responseBodyAsString)["error"] }.getOrNull()
+
+        return when {
+            e.statusCode == HttpStatus.SERVICE_UNAVAILABLE -> GeminiException.OverloadedException()
+            e.statusCode != HttpStatus.TOO_MANY_REQUESTS -> null
+            error?.get("code")?.asText() == "quota_exceeded" -> GeminiException.QuotaExceededException()
+            else -> Regex("""retry in (\d+)""").find(error?.get("message")?.asText() ?: "")
+                ?.let { GeminiException.RateLimitException("Gemini가 잠시 숨을 고르고 있어요. ${it.groupValues[1].toInt() + 1}초 뒤에 다시 시도해주세요.") }
+                ?: GeminiException.RateLimitException()
         }
     }
 }

@@ -7,7 +7,5 @@ import java.time.LocalDateTime
 @Document(collection = "ticket_sale_buffer")
 class TicketSaleBuffer(
     val ticketId: Long,
-    val ticketSaleUrlId: Long,
     val dateTime: LocalDateTime,
-    val type: String
 ) : BaseTimeMongoEntity()
